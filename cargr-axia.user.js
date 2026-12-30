@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         car.gr – Αξία για μένα
 // @namespace    axia-cargr
-// @version      8.8
+// @version      8.9
 // @description  Ευκαιρίες με μια ματιά: σήμα αξίας δίπλα στην τιμή, κρυμμένα τα ακατάλληλα, όλες οι σελίδες σε μία λίστα.
 // @match        https://www.car.gr/*
 // @grant        none
@@ -272,8 +272,9 @@
   .ax-gal{position:absolute;inset:0;z-index:5;pointer-events:none;overflow:hidden;border-radius:inherit}
   .ax-gal [hidden]{display:none!important}
   .ax-gal>img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff}
-  .ax-gal>button{position:absolute;top:50%;transform:translateY(-50%);width:36px;height:48px;border:0;padding:0 0 4px;background:rgba(15,23,42,.5);color:#fff;font:400 30px/1 system-ui;cursor:pointer;pointer-events:auto}
-  .ax-gal>button:hover{background:rgba(15,23,42,.75)}
+  .ax-gal>button{position:absolute;top:50%;transform:translateY(-50%);width:36px;height:48px;border:0;padding:0 0 4px;background:rgba(15,23,42,.72);color:#fff;font:400 30px/1 system-ui;cursor:pointer;pointer-events:auto}
+  @media(hover:hover){.ax-gal>button{opacity:0;transition:opacity .15s}li:hover .ax-gal>button{opacity:1}}
+  .ax-gal>button:hover{background:rgba(15,23,42,.92)}
   .ax-gp{left:0;border-radius:0 8px 8px 0}.ax-gn{right:0;border-radius:8px 0 0 8px}
   .ax-gc{position:absolute;left:8px;bottom:8px;padding:2px 8px;border-radius:6px;background:rgba(15,23,42,.6);color:#fff;font:600 12px system-ui}
   li.ax-hidden{display:none!important} li.ax-dim{opacity:.55}
@@ -610,19 +611,15 @@
       nissan: ym >= 2026 * 12 + 3 ? [5, 100000] : [3, 100000] }[make] || [0, 0];
     const warranty = age <= W[0] && km <= W[1];
     const R0 = c.rec || {};
+    // Ρίσκο όπως στον πίνακά σου: εισαγωγή/στόλος = υψηλό, εγγύηση, 1 κάτοχος + βιβλίο σέρβις = καλό (δηλώσεις του πωλητή)
+    const riskKey = fleet ? 'fleet' : R0.imported ? 'import' : warranty ? 'warranty' : R0.owners === 1 && R0.serviceBook ? 'good' : 'unknown';
+    const risk = { fleet: RISK.fleet, import: RISK.fleet, warranty: RISK.warranty, good: RISK.good, unknown: RISK.unknown }[riskKey];
+    const riskTxt = { fleet: 'υψηλό (πολλά χλμ/χρόνο)', import: 'υψηλό (εισαγωγή)', warranty: 'μάλλον σε εγγύηση', good: 'καλό (1 κάτοχος, βιβλίο σέρβις)', unknown: 'άγνωστο ιστορικό' }[riskKey];
+    // Ο τύπος αλλάζει μόνο μαζί με τον πίνακα «Σύγκριση αυτοκινήτων». Το turbo το λέμε, δεν το βάζουμε στο ποσό.
+    const extra = isTurbo(c) ? ' · το turbo δεν μετράει εδώ' : isRobotic(c) ? ' · το ρομποτικό δεν μετράει εδώ' : '';
+    const wLeft = warranty ? Math.min(W[0] - age, (W[1] - km) / S.kmYr) : 0;
     const wear = AGE_W * age + (1 - AGE_W) * km / KM_WEAR;
     const J = Math.max(1, (LIFE - wear) / (AGE_W + (1 - AGE_W) * S.kmYr / KM_WEAR));
-    // Ρίσκο: βάση από τον πίνακά σου (άγνωστο 1.500, 1 κάτοχος + βιβλίο σέρβις 1.000, turbo/ρομποτικό/εισαγωγή 2.500).
-    // Τα πολλά χλμ/χρόνο το ανεβάζουν σταδιακά (από το 75% του ορίου ως το όριο), όχι απότομα.
-    // Η εγγύηση το ρίχνει στα 500 € μόνο για όσα χρόνια απομένουν, όχι για όλη τη ζωή του αυτοκινήτου.
-    const turbo = isTurbo(c), robotic = isRobotic(c), high = turbo || robotic || !!R0.imported;
-    const own = high ? RISK.fleet : R0.owners === 1 && R0.serviceBook ? RISK.good : RISK.unknown;
-    const push = Math.min(1, Math.max(0, (kmyr / S.fleetKm - 0.75) / 0.25));
-    const base = own + (RISK.fleet - own) * push;
-    const wLeft = warranty && !R0.imported ? Math.min(J, W[0] - age, (W[1] - km) / S.kmYr) : 0;
-    const risk = base - (base - RISK.warranty) * wLeft / J;
-    const why = [turbo && 'turbo', robotic && 'ρομποτικό', R0.imported && 'εισαγωγή', push > 0 && 'πολλά χλμ/χρόνο'].filter(Boolean);
-    const riskTxt = why.length ? 'αυξημένο (' + why.join(', ') + ')' : own === RISK.good ? 'καλό (1 κάτοχος, βιβλίο σέρβις)' : wLeft >= J / 2 ? 'χαμηλό (εγγύηση)' : 'άγνωστο ιστορικό';
     let maint = M_BASE + M_SLOPE * (wear + Math.max(0, LIFE - wear) / 2);
     if (c.fuel === 'ev') maint = maint * 0.6 + 3500 / J;
     const batCover = /toyota|lexus/.test(make) ? 11 : W[0]; // Toyota Relax: μπαταρία έως 11 χρόνια· αλλιώς η εγγύηση της μάρκας
@@ -641,9 +638,9 @@
       ['− Καύσιμο', yr(fuel), c.fuel === 'ev' ? 'εκτίμηση ρεύματος' : one(litres) + ' l/100 · ' + fuelNote],
       ['− Τέλη', Math.round(tax) + ' €/χρόνο', taxNote],
       ['− Συντήρηση', yr(maint), 'υπόθεση του πίνακά σου: 200 € + 30 € ανά χρόνο φθοράς' + (full ? ' + μπαταρία' : '')],
-      ['− Ρίσκο', yr(risk / J), riskTxt + ' · ' + eur(risk) + ' σε όλη τη ζωή του'],
+      ['− Ρίσκο', yr(risk / J), riskTxt + ' · ' + eur(risk) + ' σε όλη τη ζωή του' + extra],
       ['Μένουν για αγορά', yr(spare), 'για ' + J.toFixed(0) + ' χρόνια που του μένουν, μείον 3% κόστος χρήματος = η αξία'],
-      ['Εγγύηση', warranty ? 'μάλλον, ' + (wLeft >= 1 || !wLeft ? 'άλλα ' + one(Math.min(W[0] - age, (W[1] - km) / S.kmYr)) + ' χρόνια' : 'λιγότερο από χρόνο') : 'όχι/άγνωστη', W[0] ? 'όροι μάρκας: ' + W[0] + ' χρόνια' + (W[1] < 1e9 ? ' / ' + (W[1] / 1000) + '.000 χλμ' : '') : ''],
+      ['Εγγύηση', warranty ? 'μάλλον, ' + (wLeft >= 1 ? 'άλλα ' + one(wLeft) + ' χρόνια' : 'λιγότερο από χρόνο') : 'όχι/άγνωστη', W[0] ? 'όροι μάρκας: ' + W[0] + ' χρόνια' + (W[1] < 1e9 ? ' / ' + (W[1] / 1000) + '.000 χλμ' : '') : ''],
       ['Οδηγήθηκε', kmUnknown ? 'άγνωστα χλμ' : one(kmyr / 1000) + 'χ. χλμ/χρόνο', kmUnknown ? 'η αγγελία δεν γράφει χλμ: υπολογίζω 12.000/χρόνο' : ''],
       np ? ['Καινούργιο σήμερα', eur(np), 'βασική έκδοση'] : null,
       gen ? ['Καινούργιο το ' + c.year, (gen.exact ? '' : '≈') + eur(gen.price) + (full ? ' (υβριδ.)' : '') + (gen.exact ? '' : ' (τιμή ' + gen.year + ')') + ' · ζητάει ' + Math.round(c.price / gen.price * 100) + '%', gen.note || 'τιμή καταλόγου βασικής έκδοσης'] : null,
@@ -780,45 +777,69 @@
   const picUrl = im => [im.currentSrc, im.src, im.dataset.src, (im.srcset || im.dataset.srcset || '').split(/[\s,]/)[0]].find(u => u && PIC.test(u));
   function gallery(li) {
     if (li.querySelector('.ax-gal')) return;
-    const img = [...li.querySelectorAll('img')].find(picUrl); if (!img) return;
+    const link = li.querySelector('a[href*="/classifieds/cars/view/"]'); if (!link) return;
+    // Η φωτογραφία μπορεί να μην έχει φορτώσει ακόμα (το car.gr τις φορτώνει σταδιακά), γι' αυτό η διεύθυνση διαβάζεται στο κλικ.
+    const area = x => { const q = x.getBoundingClientRect(); return q.width * q.height; };
+    const find = root => { const im = [...root.querySelectorAll('img')].filter(x => !x.closest('.ax-gal')); return im.find(picUrl) || im.sort((a, b) => area(b) - area(a))[0]; };
+    const img = find(li); if (!img) return;
     let box = img.parentElement; // το πλαίσιο της φωτογραφίας = ο μεγαλύτερος πρόγονος χωρίς τίτλο/τιμή
     while (box.parentElement && box.parentElement !== li && !box.parentElement.querySelector('h3') && !/€/.test(box.parentElement.textContent)) box = box.parentElement;
-    if (box.querySelector('h3')) return;
-    const url = picUrl(img), at = k => url.replace(PIC, `_${k}_$2.$3`);
+    if (box.querySelector('h3') || area(box) && box.getBoundingClientRect().width < 100) return;
     const counter = [...box.querySelectorAll('*')].filter(x => /^\s*\d+\s*\/\s*\d+\s*$/.test(x.textContent)).pop();
-    const label = counter && [...counter.childNodes].reverse().find(n => n.nodeType === 3 && /\d/.test(n.nodeValue));
-    let n = counter ? parseInt(counter.textContent.split('/')[1]) : 0, cur = 0, busy = false;
-    if (n === 1) return;
+    let n = counter ? parseInt(counter.textContent.split('/')[1]) : 0, cur = 0, busy = false, urls = null;
+    if (n < 2) n = 0; // άγνωστο: θα φανεί στο πρώτο κλικ
+    if (counter) { let q = counter; while (q.parentElement !== box && q.parentElement.textContent.trim() === q.textContent.trim()) q = q.parentElement; q.style.setProperty('visibility', 'hidden', 'important'); }
     if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
     const g = document.createElement('div'); g.className = 'ax-gal';
     g.innerHTML = '<img alt="" hidden><button class="ax-gp" title="Προηγούμενη">‹</button><button class="ax-gn" title="Επόμενη">›</button><span class="ax-gc"></span>';
     const [pic, prev, next, count] = g.children;
-    const native = () => box.querySelectorAll('button').forEach(b => { // κρύβουμε τα βελάκια του car.gr, κρατάμε «P» και σύγκριση από πάνω
-      if (g.contains(b)) return;
-      if (/\babsolute\b/.test(b.className) && /\brounded-[lr](\s|-(?!g)|$)/.test(b.className) && !b.hasAttribute('data-saved')) b.style.setProperty('display', 'none', 'important');
-      else { let q = b; while (q !== box && getComputedStyle(q).position === 'static') q = q.parentElement; if (q !== box) q.style.zIndex = 7; }
-    });
+    const native = () => { // κρύβουμε τα βελάκια του car.gr, κρατάμε «P» και σύγκριση από πάνω
+      const B = box.getBoundingClientRect();
+      box.querySelectorAll('button').forEach(b => {
+        if (g.contains(b)) return;
+        const q0 = b.getBoundingClientRect(), mid = B.height && q0.height && Math.abs(q0.top + q0.height / 2 - B.top - B.height / 2) < B.height * 0.15;
+        if (!b.hasAttribute('data-saved') && (mid || /\babsolute\b/.test(b.className) && /\brounded-[lr](\s|-(?!g)|$)/.test(b.className))) b.style.setProperty('display', 'none', 'important');
+        else { let q = b; while (q !== box && getComputedStyle(q).position === 'static') q = q.parentElement; if (q !== box) q.style.zIndex = 7; }
+      });
+    };
     const draw = () => {
-      prev.hidden = !cur && !n; next.hidden = n === 1;
-      if (label && label.isConnected) label.nodeValue = ` ${cur + 1} / ${n}`; else count.textContent = n ? `${cur + 1} / ${n}` : `${cur + 1}`;
-      count.hidden = !!(label && label.isConnected);
+      prev.hidden = !cur && !n || n === 1; next.hidden = n === 1;
+      count.textContent = n ? `${cur + 1} / ${n}` : `${cur + 1}`; count.hidden = !n && !cur;
     };
     const load = u => new Promise(ok => { const t = new Image(); t.onload = () => ok(t.naturalWidth > 1); t.onerror = () => ok(false); t.src = u; });
+    const at = k => { if (urls) return urls[k]; const m = find(box), u = m && picUrl(m); return u ? u.replace(PIC, `_${k}_$2.$3`) : null; };
+    // Αν η διεύθυνση δεν βγαίνει με αρίθμηση, παίρνουμε τη λίστα των φωτογραφιών από τη σελίδα της αγγελίας (μία φορά, στο κλικ).
+    const fromAd = async () => {
+      const id = idOf(link), res = await fetch('/' + id, { credentials: 'include' }).catch(() => null);
+      if (!res || !res.ok) return false;
+      const by = new Map();
+      for (const [u] of (await res.text()).replace(/\\u002F|\\\//gi, '/').matchAll(/https?:\/\/[\w.-]*car\.gr\/[^\s"'<>\\)]+?\.(?:jpe?g|webp|avif)/gi)) {
+        if (!u.includes(id)) continue;
+        const k = (u.match(PIC) || [])[1] ?? u; if (!by.has(k)) by.set(k, u);
+      }
+      const l = [...by.entries()].sort((a, b) => a[0] - b[0] || 0).map(x => x[1]);
+      if (l.length > 1) urls = l; n = Math.max(1, l.length); return true;
+    };
     const go = async step => {
       if (busy) return; busy = true;
-      let k = cur + step;
-      if (n) k = (k + n) % n;
-      if (k >= 0) {
-        if (await load(at(k))) cur = k;
-        else if (step > 0 && !n && navigator.onLine) { n = cur + 1; cur = 0; } // τέλος: ξανά από την πρώτη
-        pic.src = at(cur); pic.hidden = false;
-      }
-      draw(); busy = false;
+      try {
+        let k = cur + step;
+        if (n) k = (k + n) % n;
+        if (k >= 0) {
+          let ok = at(k) && await load(at(k));
+          if (!ok && !cur && step > 0 && !urls && await fromAd() && n > 1) { k = 1; ok = await load(at(k)); }
+          if (ok) cur = k;
+          else if (step > 0 && !n && cur) { n = cur + 1; cur = 0; } // τέλος: ξανά από την πρώτη
+          const u = at(cur); if (u && (cur || !pic.hidden)) { pic.src = u; pic.hidden = false; }
+        }
+      } finally { draw(); busy = false; }
     };
     [[prev, -1], [next, 1]].forEach(([b, d]) => b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); go(d); }));
     box.appendChild(g); native(); draw();
     li.addEventListener('mouseenter', () => setTimeout(native, 60));
   }
+  const galleries = () => cars.forEach(e => { if (e.li.isConnected && e.li.offsetParent) gallery(e.li); });
+  document.addEventListener('mouseover', ev => { const li = ev.target.closest && ev.target.closest('li[data-ax3]'); if (li) gallery(li); });
 
   // Στις αγγελίες που φέρνουμε από άλλες σελίδες ξανασυνδέουμε το «P» (αποθήκευση) και τη σύγκριση.
   function wire(node) {
@@ -968,7 +989,7 @@
     } finally { driveBusy = false; }
   }
   let scrollT = 0;
-  addEventListener('scroll', () => { clearTimeout(scrollT); scrollT = setTimeout(() => driveCheck(), 600); }, { passive: true });
+  addEventListener('scroll', () => { clearTimeout(scrollT); scrollT = setTimeout(() => { galleries(); driveCheck(); }, 300); }, { passive: true });
 
   // Αναδιάταξη χωρίς να «πηδάει» η οθόνη: κρατάμε στην ίδια θέση την κάρτα που κοιτάς.
   // Αναδιάταξη χωρίς άλματα: η κάρτα που κοιτάς μένει στη θέση της και οι υπόλοιπες γλιστράνε στη νέα τους θέση.
@@ -999,7 +1020,7 @@
       const e = { li, c: { ...read(li, a), id, mod: DATES[id]?.[0], created: DATES[id]?.[1] } };
       cars.set(idOf(a), e); paint(e); fillDate(e); added = true;
     });
-    cars.forEach(e => { if (e.li.isConnected) gallery(e.li); });
+    galleries(); setTimeout(galleries, 1500);
     if (added) { arrange(); pageDates(); driveCheck(); if (S.all) loadAll(); }
   }
 
@@ -1082,7 +1103,8 @@
     if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     const a = ev.target.closest && ev.target.closest('a[href*="/classifieds/cars/view/"]');
     const li = a && a.closest('li[data-ax3]');
-    if (!li || ev.target.closest('button')) return;
+    if (!li) return;
+    if (ev.target.closest('button')) { ev.preventDefault(); return; } // κουμπί πάνω στη φωτογραφία: ποτέ δεν ανοίγει την αγγελία
     ev.preventDefault(); ev.stopPropagation();
     openPane(li);
   }, true);
