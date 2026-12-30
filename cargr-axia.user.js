@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         car.gr – Αξία για μένα
 // @namespace    axia-cargr
-// @version      8.9
+// @version      9.0
 // @description  Ευκαιρίες με μια ματιά: σήμα αξίας δίπλα στην τιμή, κρυμμένα τα ακατάλληλα, όλες οι σελίδες σε μία λίστα.
 // @match        https://www.car.gr/*
 // @grant        none
@@ -238,9 +238,11 @@
   const css = document.createElement('style');
   css.textContent = `
   #ax-bar{position:sticky;top:72px;z-index:30;margin:0 0 16px;background:#fff;border:1px solid #dbe3f0;border-radius:14px;box-shadow:0 4px 18px rgba(13,71,161,.08);font-size:14px;color:#1f2937;overflow:visible}
-  #ax-bar .ax-prog{height:3px;border-radius:14px 14px 0 0;overflow:hidden;background:transparent}
-  #ax-bar .ax-prog i{display:block;height:100%;width:0;background:linear-gradient(90deg,#1565c0,#42a5f5);transition:width .4s}
-  #ax-bar .ax-row{display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:nowrap;white-space:nowrap}#ax-bar #ax-status{overflow:hidden;text-overflow:ellipsis;min-width:0}
+  #ax-bar .ax-prog{padding:2px 14px 12px}#ax-bar .ax-prog[hidden]{display:none}
+  .ax-pt{display:flex;justify-content:space-between;gap:16px;font-size:13px;margin-bottom:6px}.ax-pt b{font-weight:600;color:#1f2937}.ax-pt span{color:#475569;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .ax-pb{height:8px;border-radius:999px;background:#e5ebf4;overflow:hidden}.ax-pb i{display:block;height:100%;width:0;border-radius:999px;background:#1565c0;transition:width .5s}
+  .ax-prog.wait .ax-pb i{background:#d97706}.ax-prog.done .ax-pb i{background:#137333}.ax-prog.stop .ax-pb i{background:#b91c1c}
+  #ax-bar .ax-row{display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:nowrap;white-space:nowrap}
   .ax-logo{font-weight:700;color:#0d47a1;letter-spacing:.2px}
   .ax-stat{padding:4px 10px;border-radius:999px;background:#f1f5fb;color:#334155;white-space:nowrap}
   .ax-stat b{font-weight:700}
@@ -721,29 +723,38 @@
 
   function refresh() { cars.forEach(paint); arrange(); }
 
-  function progress(done, total, text) {
-    bar.querySelector('.ax-prog i').style.width = total ? Math.min(100, done / total * 100) + '%' : '0';
-    bar.querySelector('#ax-status').textContent = text || '';
+  // Μπάρα προόδου: τι γίνεται, πόσα από πόσα, πόσο ακόμα. state: '' δουλεύει · wait παύση · done τέλος · stop σταμάτησε
+  let progT = 0;
+  function progress(title, done = 0, total = 0, note = '', state = '') {
+    const el = bar && bar.querySelector('.ax-prog'); if (!el) return;
+    clearTimeout(progT);
+    if (!title) { el.hidden = true; return; }
+    const pct = state === 'done' ? 100 : total ? Math.min(100, Math.round(done / total * 100)) : 0;
+    el.hidden = false; el.className = 'ax-prog ' + state; el.setAttribute('aria-valuenow', pct); el.setAttribute('aria-label', title);
+    el.querySelector('b').textContent = title;
+    el.querySelector('span').textContent = [total && state !== 'done' ? `${done} από ${total}` : '', note].filter(Boolean).join(' · ');
+    el.querySelector('.ax-pb i').style.width = Math.max(2, pct) + '%';
+    if (state === 'done') progT = setTimeout(() => { el.hidden = true; }, 3000);
   }
+  const PAUSE = 'Μικρή παύση, το car.gr θέλει να πάμε πιο αργά', RESUME = 'συνεχίζει μόνο του';
+  const left = sec => sec < 50 ? 'λιγότερο από 1 λεπτό ακόμα' : `περίπου ${Math.max(1, Math.round(sec / 60))} ${Math.round(sec / 60) <= 1 ? 'λεπτό' : 'λεπτά'} ακόμα`;
 
   function buildBar() {
     bar = document.createElement('div');
     bar.id = 'ax-bar';
     bar.innerHTML = `
-      <div class="ax-prog"><i></i></div>
       <div class="ax-row">
         <span class="ax-logo">✦ Αξία</span>
         <span class="ax-stat good" id="ax-good"></span>
         <span class="ax-stat" id="ax-mine"></span>
         <button class="ax-btn" id="ax-hidbtn"></button>
-        <span id="ax-status" style="color:#64748b;font-size:13px"></span>
         <span class="ax-sp"></span>
         <label class="ax-sw" title="Φέρνει τις αγγελίες όλων των σελίδων σε αυτή τη λίστα"><input type="checkbox" id="ax-all"><i></i>Όλες οι σελίδες</label>
         <label class="ax-sw"><input type="checkbox" id="ax-sort"><i></i>Καλύτερες πρώτα</label>
         <button class="ax-btn" id="ax-histbtn" title="Όλες οι αγγελίες που έχουν αναλυθεί">📒 Ιστορικό</button>
         <button class="ax-btn" id="ax-gear" title="Ρυθμίσεις">⚙</button>
       </div>
-      <div id="ax-det" style="display:none;padding:0 14px 9px;font-size:12px;color:#64748b"></div>
+      <div class="ax-prog" hidden role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="ax-pt"><b></b><span></span></div><div class="ax-pb"><i></i></div></div>
       <div class="ax-drop" id="ax-hid"><div class="ax-hint">Πάτα μια κατηγορία για να τη δεις ή να την κρύψεις. Περιοχή, καύσιμο, 4x4 κ.λπ. τα ορίζουν τα φίλτρα του car.gr.</div><div id="ax-tags"></div></div>
       <div class="ax-drop" id="ax-set">
         <div class="ax-grid">
@@ -767,7 +778,7 @@
     toggle('#ax-hidbtn', '#ax-hid', '#ax-set'); toggle('#ax-gear', '#ax-set', '#ax-hid');
     $('#ax-histbtn').onclick = toggleHist;
     $('#ax-sort').onchange = e => { S.sort = e.target.checked; save(); refresh(); };
-    $('#ax-all').onchange = e => { S.all = e.target.checked; save(); if (S.all) loadAll(); else progress(0, 0, ''); };
+    $('#ax-all').onchange = e => { S.all = e.target.checked; save(); if (S.all) loadAll(); else progress(); };
     $('#ax-reset').onclick = () => { S = structuredClone(DEFAULTS); save(); bar.remove(); bar = null; buildBar(); refresh(); };
   }
 
@@ -867,24 +878,30 @@
 
   async function loadAll() {
     if (loading) return;
-    loading = true;
+    loading = true; halted = false;
     const total = Math.min(S.maxAds, num((document.body.innerText.match(/\(([\d.]+) αγγελίες\)/) || [])[1]) || 600);
     const base = new URL(location.href);
     base.searchParams.delete('from-saved-search');
     const cur = parseInt(base.searchParams.get('pg') || '1');
     const pages = Math.ceil(total / 27);
+    const T = 'Φέρνω τις αγγελίες από όλες τις σελίδες', got = () => Math.min(cars.size, total);
+    let stop = '', t0 = Date.now(), did = 0;
     for (let pg = 1; pg <= pages && S.all && cars.size < total; pg++) {
       if (pg === cur) continue;
-      progress(cars.size, total, `φέρνω ${cars.size}/${total}…`);
+      const todo = pages - pg + 1 - (cur > pg ? 1 : 0);
+      progress(T, got(), total, left(todo * (did ? (Date.now() - t0) / did / 1000 : 4)));
       base.searchParams.set('pg', pg);
-      let res = await fetch(base.href);
+      let res = await fetch(base.href).catch(() => ({ ok: false, status: 0 }));
       for (let t = 0; t < 3 && (res.status === 429 || res.status >= 500); t++) { // το car.gr ζήτησε παύση
-        for (let w = 60; w > 0; w -= 5) { progress(cars.size, total, `το car.gr ζήτησε παύση· συνεχίζω σε ${w}''`); await sleep(5000); }
-        res = await fetch(base.href);
+        progress(PAUSE, got(), total, RESUME, 'wait');
+        for (let w = 60; w > 0 && S.all; w -= 5) await sleep(5000);
+        if (!S.all) break;
+        res = await fetch(base.href).catch(() => ({ ok: false, status: 0 }));
       }
-      if (!res.ok) break;
+      if (!S.all) break;
+      if (!res.ok) { stop = 'Σταμάτησε, το car.gr δεν απαντά'; break; }
       const html = await res.text();
-      if (/cf-challenge|Just a moment/i.test(html)) { progress(0, 0, 'το car.gr ζήτησε έλεγχο ασφαλείας'); break; }
+      if (/cf-challenge|Just a moment/i.test(html)) { stop = 'Σταμάτησε, το car.gr ζητά έλεγχο ασφαλείας'; break; }
       const doc = new DOMParser().parseFromString(html, 'text/html');
       Object.assign(DATES, nuxtDates(doc.getElementById('__NUXT_DATA__')?.textContent || '[]'));
       const found = cardsIn(doc);
@@ -902,11 +919,13 @@
         cars.set(id, e); paint(e); fillDate(e);
         anchored(() => list.appendChild(node)); gallery(node);
       }
-      anchored(arrange);
+      anchored(arrange); did++;
       await sleep(DELAY);
     }
-    progress(0, 0, S.all ? `${cars.size} αγγελίες σε μία λίστα` : '');
     loading = false;
+    if (!S.all) progress();
+    else if (stop) { halted = true; progress(stop, got(), total, 'ανανέωσε τη σελίδα για να ξαναδοκιμάσει', 'stop'); return; }
+    else { progress('Έτοιμο', 1, 1, `${cars.size} αγγελίες σε μία λίστα`, 'done'); await sleep(2000); }
     driveCheck();
   }
 
@@ -937,7 +956,7 @@
   // Κίνηση (4x4), CO₂, τέλη, κάτοχοι, βιβλίο σέρβις και εισαγωγή υπάρχουν μόνο στη σελίδα της αγγελίας.
   // Για όσες αγγελίες περνούν τα κριτήρια τα φέρνουμε από εκεί, μία τη φορά, ώστε λίστα και αγγελία να λένε το ίδιο.
   const DETAIL = ['drive', 'co2', 'taxField', 'owners', 'serviceBook', 'imported', 'greek', 'pc', 'city'];
-  let driveBusy = false;
+  let driveBusy = false, halted = false; // halted: το car.gr σταμάτησε να απαντά, δεν συνεχίζουμε μέχρι ανανέωση
   // Μόνο για τις αγγελίες που βλέπεις (και λίγο πιο κάτω), μία κάθε 4'', ώστε να μη μας κόβει το car.gr (429).
   // Αποθήκευση στον browser: τα στοιχεία κάθε αγγελίας ξαναζητιούνται ΜΟΝΟ αν η αγγελία έχει αλλάξει (πεδίο «modified» του car.gr).
   const DKEY = 'axia-det';
@@ -951,26 +970,26 @@
   let coolUntil = 0;
   const near = li => { const r = li.getBoundingClientRect(); return r.height > 0 && r.bottom > -300 && r.top < innerHeight + 900; };
   async function driveCheck() {
-    if (driveBusy) return; driveBusy = true;
-    const det = bar && bar.querySelector('#ax-det');
-    const say = t => { if (det) { det.style.display = t ? '' : 'none'; det.textContent = t; } };
+    if (driveBusy || halted) return; driveBusy = true;
+    let done = 0, shown = false; const D = 'Συμπληρώνω CO₂, κατόχους και κίνηση για όσες βλέπεις';
+    const say = (...a) => { if (a[0] || shown) progress(...a); shown = !!a[0]; };
     try {
       for (;;) {
-        if (loading) break; // όχι ταυτόχρονα με το «Όλες οι σελίδες»
-        if (pane.classList.contains('open')) { say(''); await sleep(1500); continue; } // το πάνελ φορτώνει ήδη σελίδα
-        const wait = coolUntil - Date.now();
-        if (wait > 0) { say(`Το car.gr ζήτησε να κάνουμε παύση· συνεχίζω σε ${Math.ceil(wait / 1000)}''`); await sleep(Math.min(wait, 5000)); continue; }
+        if (loading || halted) break; // όχι ταυτόχρονα με το «Όλες οι σελίδες»
+        if (pane.classList.contains('open')) { say(); await sleep(1500); continue; } // το πάνελ φορτώνει ήδη σελίδα
         let hits = 0;
         for (const e of cars.values()) if (e.c.rec && !('drive' in e.c.rec) && fromCache(e)) { paint(e); hits++; }
         if (hits) anchored(arrange);
         const todo = [...cars.values()].filter(e => !e.out && e.c.rec && !('drive' in e.c.rec) && !e.driveTried && e.li.isConnected && near(e.li));
         const e = todo[0];
-        if (!e) { say(''); break; }
-        say(`Φέρνω CO₂, κατόχους και 4x4 για τις αγγελίες που βλέπεις: ${todo.length}`);
+        if (!e) { if (done) { say('Έτοιμο', 1, 1, 'συμπληρώθηκαν τα στοιχεία', 'done'); shown = false; } break; }
+        const total = done + todo.length, wait = coolUntil - Date.now();
+        if (wait > 0) { say(PAUSE, done, total, RESUME, 'wait'); await sleep(Math.min(wait, 5000)); continue; }
+        say(D, done, total, left(todo.length * 5));
         try {
           const res = await fetch('/' + e.c.id, { credentials: 'include' });
           if (res.status === 429 || res.status >= 500) { coolUntil = Date.now() + 90000; continue; }
-          e.driveTried = true;
+          e.driveTried = true; done++;
           const html = await res.text();
           if (/cf-challenge|Just a moment/i.test(html)) { coolUntil = Date.now() + 300000; continue; }
           const old = e.c.rec;
@@ -983,7 +1002,7 @@
             const mod = e.c.mod || DATES[e.c.id]?.[0];
             if (mod) { DC[e.c.id] = { m: mod, d: add }; dcSave(); }
           } else REC[e.c.id] = old;
-        } catch { e.driveTried = true; }
+        } catch { if (!e.driveTried) { e.driveTried = true; done++; } }
         await sleep(4000);
       }
     } finally { driveBusy = false; }
