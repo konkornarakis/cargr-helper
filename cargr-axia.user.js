@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         car.gr – Αξία για μένα
 // @namespace    axia-cargr
-// @version      9.0
+// @version      9.1
 // @description  Ευκαιρίες με μια ματιά: σήμα αξίας δίπλα στην τιμή, κρυμμένα τα ακατάλληλα, όλες οι σελίδες σε μία λίστα.
 // @match        https://www.car.gr/*
 // @grant        none
@@ -96,6 +96,7 @@
     pcFrom: 10000, pcTo: 20799, all: false, maxAds: 600, sort: true,
   };
   const KEY = 'axia-v3';
+  const VERSION = '9.1', SRC = 'https://raw.githubusercontent.com/konkornarakis/cargr-helper/main/cargr-axia.user.js';
   let S = (() => { try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); const old = s.mig === 88 ? s.hide || {} : Object.fromEntries(Object.entries(s.hide || {}).filter(([k]) => !SOFT.includes(k) && !LAST.includes(k)));
     return { ...DEFAULTS, ...s, mig: 88, hide: { ...DEFAULTS.hide, ...old } }; } catch { return structuredClone(DEFAULTS); } })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
@@ -244,6 +245,7 @@
   .ax-prog.wait .ax-pb i{background:#d97706}.ax-prog.done .ax-pb i{background:#137333}.ax-prog.stop .ax-pb i{background:#b91c1c}
   #ax-bar .ax-row{display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:nowrap;white-space:nowrap}
   .ax-logo{font-weight:700;color:#0d47a1;letter-spacing:.2px}
+  .ax-ver{font-weight:500;color:#475569;font-size:12px}.ax-ver a{color:#92400e;background:#fef3c7;border-radius:999px;padding:2px 8px;text-decoration:none;font-weight:600}
   .ax-stat{padding:4px 10px;border-radius:999px;background:#f1f5fb;color:#334155;white-space:nowrap}
   .ax-stat b{font-weight:700}
   .ax-stat.good{background:#e6f4ea;color:#137333}
@@ -744,7 +746,7 @@
     bar.id = 'ax-bar';
     bar.innerHTML = `
       <div class="ax-row">
-        <span class="ax-logo">✦ Αξία</span>
+        <span class="ax-logo">✦ Αξία <small class="ax-ver" title="Έκδοση του script">${VERSION}</small></span>
         <span class="ax-stat good" id="ax-good"></span>
         <span class="ax-stat" id="ax-mine"></span>
         <button class="ax-btn" id="ax-hidbtn"></button>
@@ -771,6 +773,7 @@
         <div style="margin-top:10px"><span class="ax-link" id="ax-reset">Επαναφορά</span></div>
       </div>`;
     list.parentElement.insertBefore(bar, list);
+    if (newer === null) { newer = ''; checkVersion(); } else showNewer();
     const $ = q => bar.querySelector(q);
     $('#ax-all').checked = S.all; $('#ax-sort').checked = S.sort;
     bar.querySelectorAll('[data-n]').forEach(i => { i.value = S[i.dataset.n]; i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S[i.dataset.n] = v; save(); refresh(); } }; });
@@ -874,6 +877,16 @@
         if (r.ok) b.classList.toggle('ax-cmp-on', on);
       }, true);
     });
+  }
+
+  // Αν στο GitHub υπάρχει νεότερη έκδοση από αυτή που τρέχει, το λέει δίπλα στον αριθμό.
+  let newer = null;
+  const showNewer = () => { const el = bar && bar.querySelector('.ax-ver'); if (el && newer) el.innerHTML = `${VERSION} <a href="${SRC}" target="_blank" title="Τρέχεις την ${VERSION}">υπάρχει η ${newer}</a>`; };
+  async function checkVersion() {
+    try {
+      const v = ((await (await fetch(SRC, { cache: 'no-store', credentials: 'omit' })).text()).match(/@version\s+(\d+)\.(\d+)/) || []).slice(1).map(Number), my = VERSION.split('.').map(Number);
+      if (v.length === 2 && (v[0] > my[0] || v[0] === my[0] && v[1] > my[1])) { newer = v.join('.'); showNewer(); }
+    } catch {}
   }
 
   async function loadAll() {
