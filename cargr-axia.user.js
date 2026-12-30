@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         car.gr – Αξία για μένα
 // @namespace    axia-cargr
-// @version      9.1
+// @version      9.2
 // @description  Ευκαιρίες με μια ματιά: σήμα αξίας δίπλα στην τιμή, κρυμμένα τα ακατάλληλα, όλες οι σελίδες σε μία λίστα.
 // @match        https://www.car.gr/*
 // @grant        none
@@ -96,7 +96,7 @@
     pcFrom: 10000, pcTo: 20799, all: false, maxAds: 600, sort: true,
   };
   const KEY = 'axia-v3';
-  const VERSION = '9.1', SRC = 'https://raw.githubusercontent.com/konkornarakis/cargr-helper/main/cargr-axia.user.js';
+  const VERSION = '9.2', SRC = 'https://raw.githubusercontent.com/konkornarakis/cargr-helper/main/cargr-axia.user.js';
   let S = (() => { try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); const old = s.mig === 88 ? s.hide || {} : Object.fromEntries(Object.entries(s.hide || {}).filter(([k]) => !SOFT.includes(k) && !LAST.includes(k)));
     return { ...DEFAULTS, ...s, mig: 88, hide: { ...DEFAULTS.hide, ...old } }; } catch { return structuredClone(DEFAULTS); } })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
@@ -120,7 +120,44 @@
   // ημερομηνίες καταχώρισης/αλλαγής από τα δεδομένα της σελίδας
   // Δομημένα στοιχεία κάθε αγγελίας από τα δεδομένα της σελίδας του car.gr (ίδια με τον πίνακα «Χαρακτηριστικά»).
   // Λίστα: αντικείμενα με fueltype/engineSize/mileage/keyFeatures… · Σελίδα αγγελίας: αντικείμενο με specifications[].
-  const REC = {};
+  const REC = {}, PHOTOS = {};
+  // Φωτογραφίες αγγελίας: η πιο μεγάλη λίστα μέσα στα δεδομένα της όπου ΚΑΘΕ στοιχείο έχει εικόνα με τον αριθμό της αγγελίας.
+  // Επιστρέφει [[διευθύνσεις της ίδιας φωτογραφίας σε διάφορα μεγέθη], …]
+  function photosOf(A, root, id) {
+    const isPic = v => typeof v === 'string' && v.length < 400 && v.includes(id) && /\.(jpe?g|webp|avif)(\?|$)/i.test(v);
+    const urls = (i, d = 0, out = []) => { const x = typeof i === 'number' ? A[i] : i;
+      if (isPic(x)) out.push(x); else if (x && typeof x === 'object' && d < 4) Object.values(x).forEach(v => { if (typeof v === 'number') urls(v, d + 1, out); }); return out; };
+    const seen = new Set(); let best = [];
+    (function walk(x, d) {
+      if (!x || typeof x !== 'object' || seen.has(x) || d > 6) return; seen.add(x);
+      if (Array.isArray(x) && x.length > 1) {
+        const l = x.map(i => typeof i === 'number' ? urls(i) : []);
+        const first = new Set(l.map(u => u[0])), sizes = new Set(l.map(u => stem(u[0] || '')));
+        if (l.every(u => u.length) && first.size === l.length && sizes.size > 1 && l.length > best.length) best = l;
+      }
+      Object.values(x).forEach(v => { if (typeof v === 'number') walk(A[v], d + 1); });
+    })(root, 0);
+    return best;
+  }
+  // «…/123_4_b.jpg» → «123_4»: ίδιο για όλα τα μεγέθη της ίδιας φωτογραφίας · size: ό,τι περισσεύει
+  const stem = u => u.split('?')[0].split('/').pop().replace(/\.\w+$/, '').replace(/_[a-z]{1,2}$/i, '');
+  // Μία διεύθυνση ανά φωτογραφία. Η σελίδα έχει κάθε φωτογραφία σε πολλά μεγέθη· δοκιμάζουμε τρόπους να τα ξεχωρίσουμε
+  // και κρατάμε αυτόν που βγάζει ΟΣΕΣ λέει ο μετρητής του car.gr (known).
+  function pickPhotos(urls, known, cover) {
+    const all = [...new Set(urls)], ext = u => (u.split('?')[0].match(/\.\w+$/) || [''])[0], dir = u => u.slice(0, u.lastIndexOf('/') + 1).replace(/\d{5,}/g, '#');
+    const tail = u => (u.split('?')[0].match(/[-_]([a-z]{1,2}|\w*\d+x\d+|[a-z]+)\.\w+$/i) || ['', ''])[1] + ext(u) + (u.split('?')[1] || '');
+    const c = [];
+    for (const sig of [u => dir(u) + tail(u), dir, tail, ext]) {
+      const g = {}; all.forEach(u => { const k = sig(u); (g[k] = g[k] || []).push(u); });
+      c.push(...Object.values(g).sort((a, b) => b.includes(cover) - a.includes(cover)));
+    }
+    const by = new Map(); all.forEach(u => { const k = stem(u); if (!by.has(k)) by.set(k, u); });
+    c.push([...by.values()], all);
+    const uniq = l => new Set(l.map(stem)).size === l.length; // όχι δύο μεγέθη της ίδιας
+    if (known > 1) return c.find(l => l.length === known && uniq(l)) || c.find(l => l.length === known) ||
+      c.filter(l => l.length > 1 && l.length < known * 1.5 && uniq(l)).sort((a, b) => Math.abs(a.length - known) - Math.abs(b.length - known))[0] || [];
+    return c.filter(uniq).sort((a, b) => b.length - a.length)[0] || [];
+  }
   const FUEL = f => !f ? null : /Plug-in/i.test(f) ? 'phev' : /Υβριδικό πετρέλαιο|^Πετρέλαιο/.test(f) ? 'diesel' : /Υβριδικό/.test(f) ? 'hybrid' :
     /^Ηλεκτρικό/.test(f) ? 'ev' : /Υγραέριο|Φυσικό/.test(f) ? 'lpg' : /Βενζίνη/.test(f) ? 'petrol' : null;
   function nuxtDates(text) {
@@ -156,6 +193,7 @@
             dealersOnly: st.dealersOnly, isNew: cond.isNew, offer: R(o.offertype), leasingOnly: !!(R(o.leasing) || {}).onlyLeasing, dealer: null, pc: NaN, category: '', view: 1 };
         }
         if (r) {
+          const ph = photosOf(A, o, String(id)); if (ph.length > (PHOTOS[id] || []).length) PHOTOS[id] = ph;
           const reg = String(r.reg || ''); const y = (reg.match(/(19|20)\d\d/) || [])[0];
           REC[id] = { ...r, year: y ? +y : (R(o.titleParts) || {}).year, price: typeof r.price === 'number' ? r.price : n(r.price), km: n(r.km), cc: n(r.cc), hp: n(r.hp),
             fuelText: r.fuel, fuel: FUEL(r.fuel), auto: r.gear ? /Αυτόματο|Ημιαυτόματο/.test(r.gear) : null, semi: r.gear ? /Ημιαυτόματο/.test(r.gear) : false };
@@ -746,7 +784,7 @@
     bar.id = 'ax-bar';
     bar.innerHTML = `
       <div class="ax-row">
-        <span class="ax-logo">✦ Αξία <small class="ax-ver" title="Έκδοση του script">${VERSION}</small></span>
+        <span class="ax-logo">✦ Αξία <small class="ax-ver" >έκδοση ${VERSION}</small></span>
         <span class="ax-stat good" id="ax-good"></span>
         <span class="ax-stat" id="ax-mine"></span>
         <button class="ax-btn" id="ax-hidbtn"></button>
@@ -800,9 +838,12 @@
     while (box.parentElement && box.parentElement !== li && !box.parentElement.querySelector('h3') && !/€/.test(box.parentElement.textContent)) box = box.parentElement;
     if (box.querySelector('h3') || area(box) && box.getBoundingClientRect().width < 100) return;
     const counter = [...box.querySelectorAll('*')].filter(x => /^\s*\d+\s*\/\s*\d+\s*$/.test(x.textContent)).pop();
-    let n = counter ? parseInt(counter.textContent.split('/')[1]) : 0, cur = 0, busy = false, urls = null;
-    if (n < 2) n = 0; // άγνωστο: θα φανεί στο πρώτο κλικ
-    if (counter) { let q = counter; while (q.parentElement !== box && q.parentElement.textContent.trim() === q.textContent.trim()) q = q.parentElement; q.style.setProperty('visibility', 'hidden', 'important'); }
+    const known = counter ? parseInt(counter.textContent.split('/')[1]) : 0; // πόσες λέει το car.gr
+    let n = known > 1 ? known : 0, cur = 0, home = 0, list = null, spare = 0, busy = false;
+    // Κρύβουμε ΜΟΝΟ το κουτάκι του μετρητή: ποτέ κάτι που περιέχει φωτογραφία ή κουμπί.
+    if (counter && !counter.querySelector('img,picture,button')) { let q = counter;
+      while (q.parentElement !== box && q.parentElement.textContent.trim() === q.textContent.trim() && !q.parentElement.querySelector('img,picture,button')) q = q.parentElement;
+      q.style.setProperty('visibility', 'hidden', 'important'); }
     if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
     const g = document.createElement('div'); g.className = 'ax-gal';
     g.innerHTML = '<img alt="" hidden><button class="ax-gp" title="Προηγούμενη">‹</button><button class="ax-gn" title="Επόμενη">›</button><span class="ax-gc"></span>';
@@ -817,35 +858,51 @@
       });
     };
     const draw = () => {
-      prev.hidden = !cur && !n || n === 1; next.hidden = n === 1;
-      count.textContent = n ? `${cur + 1} / ${n}` : `${cur + 1}`; count.hidden = !n && !cur;
+      prev.hidden = next.hidden = n === 1;
+      count.textContent = n ? `${cur + 1} / ${n}` : `${cur + 1}`; count.hidden = !n;
     };
-    const load = u => new Promise(ok => { const t = new Image(); t.onload = () => ok(t.naturalWidth > 1); t.onerror = () => ok(false); t.src = u; });
-    const at = k => { if (urls) return urls[k]; const m = find(box), u = m && picUrl(m); return u ? u.replace(PIC, `_${k}_$2.$3`) : null; };
-    // Αν η διεύθυνση δεν βγαίνει με αρίθμηση, παίρνουμε τη λίστα των φωτογραφιών από τη σελίδα της αγγελίας (μία φορά, στο κλικ).
-    const fromAd = async () => {
-      const id = idOf(link), res = await fetch('/' + id, { credentials: 'include' }).catch(() => null);
-      if (!res || !res.ok) return false;
-      const by = new Map();
-      for (const [u] of (await res.text()).replace(/\\u002F|\\\//gi, '/').matchAll(/https?:\/\/[\w.-]*car\.gr\/[^\s"'<>\\)]+?\.(?:jpe?g|webp|avif)/gi)) {
-        if (!u.includes(id)) continue;
-        const k = (u.match(PIC) || [])[1] ?? u; if (!by.has(k)) by.set(k, u);
+    const load = u => new Promise(ok => { const t = new Image(); t.onload = () => ok(t.naturalWidth > 1 ? t.naturalWidth + 'x' + t.naturalHeight : ''); t.onerror = () => ok(''); t.src = u; });
+    const id = idOf(link);
+    // Το car.gr δίνει ένα «κενό» αυτοκινητάκι για φωτογραφία που δεν υπάρχει· το αναγνωρίζουμε ζητώντας μία που σίγουρα δεν υπάρχει.
+    let blank;
+    const there = async u => { const d = await load(u); if (!d) return false;
+      if (blank === undefined) blank = await load(u.replace(stem(u), id + '_9999')); return d !== blank; };
+    // Η πραγματική λίστα: 1) δεδομένα της λίστας 2) σελίδα της αγγελίας (μία φορά, στο πρώτο κλικ) 3) αρίθμηση στη διεύθυνση
+    const getList = async () => {
+      const im = find(box), srcs = im ? [im.currentSrc, im.src, im.dataset.src].filter(u => /^http/.test(u || '')) : [];
+      const cover = srcs.find(u => u.includes(id)) || srcs.find(u => PIC.test(u)) || srcs[0] || '';
+      const dir = cover.slice(0, cover.lastIndexOf('/') + 1), abs = u => /^https?:/.test(u) ? u : /^\/\//.test(u) ? location.protocol + u : dir + u.split('/').pop();
+      const mine = () => (PHOTOS[id] || []).flat().map(abs);
+      let want = known, L = pickPhotos(mine(), want, cover);
+      if (L.length < 2 || want > 1 && L.length !== want) {
+        const res = await fetch('/' + id, { credentials: 'include' }).catch(() => null);
+        if (res && res.ok) {
+          const html = await res.text();
+          nuxtDates(new DOMParser().parseFromString(html, 'text/html').getElementById('__NUXT_DATA__')?.textContent || '[]');
+          if (!(want > 1)) want = +(html.replace(/<script[\s\S]*?<\/script>|<!--[\s\S]*?-->/g, '').match(/>\s*1\s*\/\s*(\d+)\s*</) || [])[1] || 0;
+          const page = [...html.replace(/\\u002F|\\\//gi, '/').matchAll(/https?:\/\/[\w.-]*car\.gr\/[^\s"'<>\\)]+?\.(?:jpe?g|webp|avif)/gi)].map(m => m[0]).filter(u => u.includes(id));
+          const a = pickPhotos(mine(), want, cover), b = pickPhotos(page, want, cover);
+          L = a.length > 1 && (a.length === want || b.length !== want) ? a : b;
+        }
       }
-      const l = [...by.entries()].sort((a, b) => a[0] - b[0] || 0).map(x => x[1]);
-      if (l.length > 1) urls = l; n = Math.max(1, l.length); return true;
+      if (L.length > 1) { home = Math.max(0, cover ? L.findIndex(u => stem(u) === stem(cover)) : 0); cur = home; return L; }
+      if (PIC.test(cover) && known > 1) { home = cur = 0; spare = known; const c0 = +cover.match(PIC)[1];
+        return [cover, ...Array.from({ length: known }, (_, k) => k).filter(k => k !== c0).slice(0, known - 1).map(k => cover.replace(PIC, `_${k}_$2.$3`))]; }
+      return [cover];
     };
     const go = async step => {
       if (busy) return; busy = true;
       try {
-        let k = cur + step;
-        if (n) k = (k + n) % n;
-        if (k >= 0) {
-          let ok = at(k) && await load(at(k));
-          if (!ok && !cur && step > 0 && !urls && await fromAd() && n > 1) { k = 1; ok = await load(at(k)); }
-          if (ok) cur = k;
-          else if (step > 0 && !n && cur) { n = cur + 1; cur = 0; } // τέλος: ξανά από την πρώτη
-          const u = at(cur); if (u && (cur || !pic.hidden)) { pic.src = u; pic.hidden = false; }
+        if (!list) { list = await getList(); n = list.length; }
+        for (let t = 0; t < 14 && n > 1; t++) {
+          const k = (cur + step + n) % n;
+          if (k === home || await there(list[k])) { cur = k; break; }
+          // Δεν υπάρχει (σβησμένη): σε αρίθμηση δοκιμάζουμε την επόμενη, αλλιώς τη βγάζουμε.
+          if (spare && spare < known + 12) { list.push(list[k].replace(PIC, `_${spare++}_$2.$3`)); }
+          list.splice(k, 1); n = list.length; if (k < cur) cur--; if (k < home) home--;
         }
+        // Στην αρχική φωτογραφία δείχνουμε την ίδια την εικόνα του car.gr.
+        if (cur === home) pic.hidden = true; else { pic.src = list[cur]; pic.hidden = false; }
       } finally { draw(); busy = false; }
     };
     [[prev, -1], [next, 1]].forEach(([b, d]) => b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); go(d); }));
@@ -881,7 +938,7 @@
 
   // Αν στο GitHub υπάρχει νεότερη έκδοση από αυτή που τρέχει, το λέει δίπλα στον αριθμό.
   let newer = null;
-  const showNewer = () => { const el = bar && bar.querySelector('.ax-ver'); if (el && newer) el.innerHTML = `${VERSION} <a href="${SRC}" target="_blank" title="Τρέχεις την ${VERSION}">υπάρχει η ${newer}</a>`; };
+  const showNewer = () => { const el = bar && bar.querySelector('.ax-ver'); if (el && newer) el.innerHTML = `έκδοση ${VERSION} <a href="${SRC}" target="_blank" title="Τρέχεις την ${VERSION}">υπάρχει νεότερη, η ${newer}</a>`; };
   async function checkVersion() {
     try {
       const v = ((await (await fetch(SRC, { cache: 'no-store', credentials: 'omit' })).text()).match(/@version\s+(\d+)\.(\d+)/) || []).slice(1).map(Number), my = VERSION.split('.').map(Number);
@@ -1065,6 +1122,7 @@
   let selLi = null;
   // Το πάνελ δείχνει πάντα τη διάταξη «κινητού» του car.gr: φορτώνει σε πλάτος 640px και μεγεθύνεται να γεμίσει το πάνελ.
   const FRAME_W = 760; // ως ~768px το car.gr δείχνει τη διάταξη κινητού
+  const PANE_MAX = Math.round(FRAME_W * 1.15) + 2;
   function fitFrame() {
     const head = pane.querySelector('.ax-ph'), w = pane.clientWidth, h = pane.clientHeight - (head ? head.offsetHeight : 0);
     if (!w || !h) return;
@@ -1076,8 +1134,9 @@
     const ref = list && list.getBoundingClientRect();
     const left = ref ? ref.right + 16 : innerWidth * 0.55;
     const w = innerWidth - left - 16;
-    if (w >= 420) { pane.style.left = left + 'px'; pane.style.width = ''; }
-    else { pane.style.left = ''; pane.style.width = Math.max(420, innerWidth * 0.45) + 'px'; }
+    // Δίπλα στη λίστα αν χωράει, αλλιώς πάνω της. Ποτέ πιο φαρδύ από την ίδια την αγγελία, για να μη μένει κενό στα πλάγια.
+    if (w >= 420) { pane.style.left = left + 'px'; pane.style.right = 'auto'; pane.style.width = Math.min(w, PANE_MAX) + 'px'; }
+    else { pane.style.left = pane.style.right = ''; pane.style.width = Math.min(PANE_MAX, Math.max(420, innerWidth * 0.45)) + 'px'; }
   }
   function openPane(li) {
     const a = li.querySelector('a[href*="/classifieds/cars/view/"]');
