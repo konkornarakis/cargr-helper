@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         car.gr – Αξία για μένα
 // @namespace    axia-cargr
-// @version      9.2
+// @version      9.3
 // @description  Ευκαιρίες με μια ματιά: σήμα αξίας δίπλα στην τιμή, κρυμμένα τα ακατάλληλα, όλες οι σελίδες σε μία λίστα.
 // @match        https://www.car.gr/*
 // @grant        none
@@ -46,7 +46,9 @@
   // Πάνελ: μία στήλη (τιμή & πωλητής δίπλα-δίπλα κάτω από τα χαρακτηριστικά, μετά η περιγραφή, δάνειο/ασφάλεια κλειστά).
   // Καλείται από τη λίστα πάνω στο iframe (δεν βασιζόμαστε στο αν το Tampermonkey τρέχει μέσα σε iframes).
   function paneSetup(D, done) {
-    if (!D || D.__axPane) return; D.__axPane = true;
+    if (!D) return;
+    if (D.__axPane) { done && done(); return; } // το έχει ήδη τακτοποιήσει το script μέσα στο παράθυρο
+    D.__axPane = true;
     const W = D.defaultView;
     const vis = el => el && el.getBoundingClientRect().width > 0;
     const layout = () => {
@@ -68,7 +70,7 @@
     // Σειρά: φωτογραφίες+τιμή+χαρακτηριστικά · περιγραφή · τα υπόλοιπα (δάνειο/ασφάλεια/μεταφορά κλειστά).
     st.textContent = '[data-axg]{display:flex!important;flex-direction:column}[data-axg]>*{order:3}[data-axg]>[data-axfirst]{order:0}[data-axg]>[data-axdesc]{order:1}' +
       '[data-axad]{display:none!important}';
-    D.head.appendChild(st);
+    (D.head || D.documentElement).appendChild(st);
     let t = 0; const iv = setInterval(() => { const ok = layout(); if (ok) { collapseExtras(D); thumbs(); } if (ok || ++t > 60) { clearInterval(iv); done && done(ok); } }, 100);
     hideAds(D);
     // Τα μικρά thumbnails κάτω από τη φωτογραφία: το car.gr τα κρύβει στη διάταξη κινητού – τα εμφανίζουμε (το κλικ αλλάζει φωτογραφία).
@@ -96,7 +98,7 @@
     pcFrom: 10000, pcTo: 20799, all: false, maxAds: 600, sort: true,
   };
   const KEY = 'axia-v3';
-  const VERSION = '9.2', SRC = 'https://raw.githubusercontent.com/konkornarakis/cargr-helper/main/cargr-axia.user.js';
+  const VERSION = '9.3', SRC = 'https://raw.githubusercontent.com/konkornarakis/cargr-helper/main/cargr-axia.user.js';
   let S = (() => { try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); const old = s.mig === 88 ? s.hide || {} : Object.fromEntries(Object.entries(s.hide || {}).filter(([k]) => !SOFT.includes(k) && !LAST.includes(k)));
     return { ...DEFAULTS, ...s, mig: 88, hide: { ...DEFAULTS.hide, ...old } }; } catch { return structuredClone(DEFAULTS); } })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
@@ -348,6 +350,7 @@
   #ax-pane .ax-ph .ax-keys{color:#94a3b8;font-size:12px}
   #ax-pane #ax-pchip .ax-chip{margin:0}
   #ax-pane .ax-ph .ax-copy{min-width:92px;text-align:center}
+  #ax-pmsg{position:absolute;left:0;right:0;top:60px;z-index:1;padding:48px 24px;text-align:center;font-size:15px;color:#475569}#ax-pmsg[hidden]{display:none}#ax-pmsg a{color:#1565c0}
   #ax-pane iframe{flex:1;border:0;width:100%}
   li.ax-sel>*{box-shadow:0 0 0 3px #1565c0!important;border-radius:12px}`;
   document.head.appendChild(css);
@@ -1116,10 +1119,10 @@
   // ---------------- Πάνελ αγγελίας δεξιά ----------------
   const pane = document.createElement('div');
   pane.id = 'ax-pane';
-  pane.innerHTML = `<div class="ax-ph"><b id="ax-ptitle"></b><span id="ax-pchip"></span><button id="ax-pcopy" class="ax-copy" title="Αντιγράφει τα στοιχεία της αγγελίας και την αξία, για να τα επικολλήσεις στη συζήτηση">📋 Για Claude</button><span class="ax-keys">↑ ↓ αλλαγή · Esc κλείσιμο</span><a id="ax-pnew" target="_blank" title="Άνοιγμα σε νέα καρτέλα">↗</a><button id="ax-pclose" title="Κλείσιμο">✕</button></div><iframe id="ax-pframe"></iframe>`;
+  pane.innerHTML = `<div class="ax-ph"><b id="ax-ptitle"></b><span id="ax-pchip"></span><button id="ax-pcopy" class="ax-copy" title="Αντιγράφει τα στοιχεία της αγγελίας και την αξία, για να τα επικολλήσεις στη συζήτηση">📋 Για Claude</button><span class="ax-keys">↑ ↓ αλλαγή · Esc κλείσιμο</span><a id="ax-pnew" target="_blank" title="Άνοιγμα σε νέα καρτέλα">↗</a><button id="ax-pclose" title="Κλείσιμο">✕</button></div><div id="ax-pmsg" hidden></div><iframe id="ax-pframe"></iframe>`;
   document.body.appendChild(pane);
   const frame = pane.querySelector('iframe');
-  let selLi = null;
+  let selLi = null, showPane = () => {};
   // Το πάνελ δείχνει πάντα τη διάταξη «κινητού» του car.gr: φορτώνει σε πλάτος 640px και μεγεθύνεται να γεμίσει το πάνελ.
   const FRAME_W = 760; // ως ~768px το car.gr δείχνει τη διάταξη κινητού
   const PANE_MAX = Math.round(FRAME_W * 1.15) + 2;
@@ -1147,20 +1150,31 @@
     const chip = li.querySelector('.ax-chip'), pc = pane.querySelector('#ax-pchip'); pc.innerHTML = '';
     if (chip) { const cl = chip.cloneNode(true); cl._tip = chip._tip; pc.appendChild(cl); }
     paneId = idOf(a);
-    frame.style.visibility = 'hidden'; frame.src = a.href;
+    // Κρυφή μόνο όσο τακτοποιείται, και το πολύ 1,5 δευτ. αφού υπάρχει περιεχόμενο: δεν μένει ποτέ λευκό το παράθυρο.
+    const want = a.href.split('?')[0].split('/view/')[1].split('-')[0], t0 = Date.now(), msg = pane.querySelector('#ax-pmsg');
+    let shown = false, seen = 0, setup = false;
+    const show = () => { if (paneId !== want || shown) return; shown = true; frame.style.visibility = ''; frame.style.display = ''; msg.hidden = true; };
+    clearInterval(window.__axPoll); showPane = show;
+    msg.hidden = false; msg.textContent = 'Φορτώνω την αγγελία…';
+    frame.style.visibility = 'hidden'; frame.style.display = ''; frame.src = a.href;
     // Δεν περιμένουμε το 'load' (φωτογραφίες): μόλις υπάρχει το νέο έγγραφο, εφαρμόζουμε τη διάταξη.
-    const want = a.href, t0 = Date.now(); clearInterval(window.__axPoll);
-    const show = () => { frame.style.visibility = ''; };
     window.__axPoll = setInterval(() => {
-      let d; try { d = frame.contentDocument; } catch { d = null; }
-      if (Date.now() - t0 > 3000) { clearInterval(window.__axPoll); show(); }
-      if (!d || !d.body || d.location.href === 'about:blank' || !d.location.href.includes(want.split('?')[0].split('/view/')[1].split('-')[0])) return;
-      clearInterval(window.__axPoll); paneSetup(d, show);
+      let d = null; try { d = frame.contentDocument; } catch {}
+      const mine = d && d.body && d.location.href.includes('/view/' + want), text = mine && d.body.innerText.trim();
+      if (text) {
+        if (!seen) seen = Date.now();
+        if (!setup) { setup = true; try { paneSetup(d, show); } catch { show(); } }
+        if (Date.now() - seen > 1500) show();
+      } else if (Date.now() - t0 > 12000 && !shown) {
+        frame.style.display = 'none'; msg.hidden = false;
+        msg.innerHTML = 'Η αγγελία δεν άνοιξε εδώ. <a target="_blank">Άνοιξέ την σε νέα καρτέλα ↗</a>'; msg.querySelector('a').href = a.href; clearInterval(window.__axPoll);
+      }
+      if (shown) clearInterval(window.__axPoll);
     }, 60);
     histEl?.classList.remove('open'); placePane(); pane.classList.add('open'); fitFrame();
     li.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
-  function closePane() { pane.classList.remove('open'); frame.src = 'about:blank'; selLi?.classList.remove('ax-sel'); selLi = null; }
+  function closePane() { clearInterval(window.__axPoll); pane.classList.remove('open'); frame.src = 'about:blank'; selLi?.classList.remove('ax-sel'); selLi = null; }
   pane.querySelector('#ax-pclose').onclick = closePane;
   let paneId = null;
   // «Αντιγραφή για Claude» από το πάνελ: στοιχεία από τη λίστα + περιγραφή από την ανοιχτή αγγελία.
@@ -1187,7 +1201,7 @@
       st.textContent = 'header,footer,nav[aria-label*="breadcrumb" i]{display:none!important} body{padding-top:0!important}';
       d.head.appendChild(st);
       d.addEventListener('keydown', onKey);
-      paneSetup(d, () => { frame.style.visibility = ''; });
+      if (d.location.href.includes('/view/') && d.body.innerText.trim()) paneSetup(d, showPane);
     } catch {}
   });
   document.addEventListener('click', ev => {
