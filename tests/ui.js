@@ -1,0 +1,37 @@
+// Μπάρα, φίλτρα, κρυμμένες, ανάλυση, σημειώσεις, ιστορικό, αντίγραφο, αναφορά, στενή οθόνη
+const fs = require('fs'); const { open, ok, main, car, js, LIST } = require('./lib'); const SHOT = process.env.SHOT || '/tmp';
+const swift = (id, x) => car(id, { make: 'Suzuki', model: 'Swift', reg: '10 / 2021', price: 11990, km: 45000, cc: 1200, hp: 85, fuel: 'Υβριδικό βενζίνη', ...x });
+const cars = [swift(11), swift(12, { price: 9000 }), swift(13, { price: 4500 }), car(14, { price: 9500 }), car(15, { make: 'Kia', model: 'Rio', reg: '3 / 2021', cc: 1000, hp: 101, price: 12000 }), car(16, { make: 'Kia', model: 'Rio', reg: '3 / 2021', cc: 1000, hp: 101, price: 12500 }), car(17, { crashed: true }), car(18, { fuel: 'Πετρέλαιο', cc: 1364, hp: 90 })];
+const no = (u, r) => { if (/^\/\d+$/.test(u.pathname)) { r.abort(); return true; } };
+main(async b => {
+  const c = await b.newContext({ viewport: { width: 1700, height: 1000 }, acceptDownloads: true }), hist = { 11: { first: '2026-12-01', prices: [], p: 12990, t: 'Suzuki Swift 2021', last: '2026-12-01', d: 9999, v: 1, o: '' }, 99: { first: '2026-11-01', prices: [], p: 5000, t: '<img src=x onerror=window.HACK=1>', d: -2000, v: 7000, o: '', last: '2026-11-01' } };
+  const p = await open(c, cars, { handler: no, store: { 'axia-v3-hist': hist, 'axia-v3': { mig: 88, hide: { suspicious: true, turbo: true, robotic: true, fleet: true, manual: true }, kmYr: 7000 } } });
+  const vis = () => p.$$eval('main li[data-ax3]', L => L.filter(l => l.offsetParent).map(l => l.querySelector('a').href.match(/view\/(\d+)/)[1]).join()), chip = id => p.textContent(`li:has(a[href*="view/${id}-"]) .ax-chip`);
+  ok('χωρίς σφάλματα', !p.errors.length, p.errors);
+  ok('ύποπτα φθηνή φαίνεται, με προειδοποίηση, και σε όποιον την είχε κρυμμένη', /Ύποπτα φθηνή/.test(await chip(13)), await chip(13)); ok('σειρά: ευκαιρίες, ύποπτη, οι άλλες, ζημιά τελευταία', /^12,11,13,/.test(await vis()) && /,17$/.test(await vis()), await vis());
+  ok('οι κρυμμένες λένε γιατί', (await p.textContent('#ax-hidbtn')) === '2 κρυμμένες: Turbo ▾', await p.textContent('#ax-hidbtn'));
+  ok('προσωρινή αξία φαίνεται', /προσωρινή/.test(await chip(11)), await chip(11)); ok('diesel χωρίς αξία από προεπιλογή', /χωρίς υπολογισμό/.test(await chip(18)));
+  await p.screenshot({ path: SHOT + '/ui.png' });
+  const views = await p.textContent('#ax-views'); ok('μετρητές', /2 ευκαιρίες/.test(views) && /1 ύποπτα φθηνή/.test(views) && /1 φθήνυνε/.test(views) && /4 νέες/.test(views) && /5 για σένα/.test(views), views);
+  await p.click('[data-v=good]'); ok('μόνο ευκαιρίες', (await vis()) === '12,11', await vis()); await p.click('[data-v=drop]'); ok('μόνο όσες φθήνυναν', (await vis()) === '11', await vis()); await p.click('[data-v=drop]'); ok('ξανά όλες', (await vis()).split(',').length === 6, await vis());
+  // ανάλυση με κλικ
+  const url = p.url(); await p.click('li:has(a[href*="view/11-"]) .ax-chip'); await p.mouse.move(5, 5); await p.waitForTimeout(80); const tip = () => p.$eval('.ax-tip', t => t.style.display === 'block' ? t.innerText : ''); ok('κλικ: η ανάλυση μένει ανοιχτή', /Αξία για σένα/.test(await tip())); ok('γράφει τον μήνα που έρχεται', /Σε έναν μήνα\s+−\d+ €/.test(await tip()), (await tip()).slice(-400)); ok('δεν άνοιξε αγγελία', p.url() === url && !await p.$('#ax-pane.open'));
+  await p.keyboard.press('Escape'); ok('Esc κλείνει', !await tip()); await p.focus('li:has(a[href*="view/11-"]) .ax-chip'); await p.keyboard.press('Enter'); ok('και με πληκτρολόγιο', !!await tip()); await p.keyboard.press('Escape');
+  // σημειώσεις
+  await p.hover('li:has(a[href*="view/11-"])'); await p.click('li:has(a[href*="view/11-"]) .ax-addn'); await p.click('[data-st=offer]'); await p.fill('#ax-note textarea', '7.800 € <b>x</b>'); await p.screenshot({ path: SHOT + '/note.png' }); await p.click('[data-a=ok]');
+  ok('σημείωση στην κάρτα', /Έκανα προσφορά · 7\.800 € <b>x/.test(await p.textContent('li:has(a[href*="view/11-"]) .ax-noted'))); ok('δεν άνοιξε αγγελία (2)', !await p.$('#ax-pane.open')); await p.click('[data-v=note]'); ok('φίλτρο σημειώσεων', (await vis()) === '11', await vis()); await p.click('#ax-mine');
+  // ιστορικό
+  await p.click('#ax-histbtn'); const H = await p.$eval('#ax-hist', x => x.innerText); const row = H.split('\n').find(x => /11\.990/.test(x)) || ''; ok('ιστορικό = λίστα', !!row && row.includes((await chip(11)).replace(' · προσωρινή', '')) && /προσωρινή/.test(H), [row, await chip(11)]); ok('παλιές αξίες σημειώνονται', /παλιά/.test(H)); ok('σημείωση στο ιστορικό', /Έκανα προσφορά/.test(H)); ok('ξένο κείμενο δεν εκτελείται', !await p.evaluate(() => window.HACK)); await p.screenshot({ path: SHOT + '/hist.png' }); await p.click('#ax-hx');
+  // ρυθμίσεις & αναφορά
+  await p.click('#ax-gear'); await p.screenshot({ path: SHOT + '/gear.png' }); await p.click('.ax-grid label:has(#ax-est)'); ok('χοντρική αξία diesel μόνο αν τη ζητήσεις', /χοντρικά/.test(await chip(18)), await chip(18));
+  await p.evaluate(() => { document.querySelector('header').textContent = 'someone@example.com 6912345678'; }); await p.click('#ax-report'); const R = await p.inputValue('#ax-rep textarea'); ok('αναφορά με ό,τι χρειάζεται', /Αξία car\.gr \d/.test(R) && /11 Suzuki/.test(R) && /Δομή/.test(R) && /\bli\b/.test(R), R.slice(0, 300)); ok('χωρίς προσωπικά', !/@example|6912345678|7\.800|προσφορά/.test(R)); await p.screenshot({ path: SHOT + '/rep.png' }); fs.writeFileSync(SHOT + '/rep.txt', R); await p.click('#ax-rep [data-a=x]');
+  // αντίγραφο → άδειος browser → επαναφορά
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#ax-save')]); const f = SHOT + '/bk.json'; await dl.saveAs(f); const c2 = await b.newContext({ viewport: { width: 1700, height: 1000 } }), q = await open(c2, cars, { handler: no }); await q.click('#ax-gear');
+  await q.setInputFiles('#ax-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"a":1}') }); await q.waitForTimeout(100); ok('ξένο αρχείο απορρίπτεται', /δεν είναι αντίγραφο/.test(await q.textContent('#ax-bk')));
+  await q.setInputFiles('#ax-file', f); await q.waitForTimeout(300); ok('επαναφορά', /Έγινε/.test(await q.textContent('#ax-bk')) && /προσφορά/.test(await q.textContent('li:has(a[href*="view/11-"]) .ax-noted')) && await q.$eval('#ax-est', x => x.checked), await q.textContent('#ax-bk'));
+  ok('το F5 κρατάει τα πάντα', await (async () => { await q.reload(); await q.addScriptTag({ content: js }); await q.waitForTimeout(400); return !!await q.$('.ax-noted'); })());
+  // στενές οθόνες
+  for (const w of [800, 390]) { const c3 = await b.newContext({ viewport: { width: w, height: 840 }, hasTouch: w < 500 }), m = await open(c3, cars, { handler: no }); const o = await m.evaluate(() => ({ wide: document.documentElement.scrollWidth - innerWidth, out: [...document.querySelectorAll('#ax-bar button,#ax-bar label')].filter(x => x.offsetParent && x.getBoundingClientRect().right > innerWidth).length })); ok(`${w}px: τίποτα έξω από την οθόνη`, o.wide <= 0 && !o.out, o); await m.screenshot({ path: `${SHOT}/w${w}.png` });
+    await m.evaluate(() => document.querySelector('main li h3').click()); await m.waitForTimeout(700); const z = await m.evaluate(() => { const r = document.querySelector('#ax-pane').getBoundingClientRect(); return [r.left, r.right, innerWidth]; }); ok(`${w}px: το παράθυρο χωράει`, z[0] >= 0 && z[1] <= z[2], z); await m.screenshot({ path: `${SHOT}/p${w}.png` }); }
+  ok('χωρίς σφάλματα στο τέλος', !p.errors.length && !q.errors.length, [p.errors, q.errors]);
+});

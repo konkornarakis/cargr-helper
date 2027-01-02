@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         car.gr – Αξία για μένα
 // @namespace    axia-cargr
-// @version      9.3
+// @version      10.0
 // @description  Ευκαιρίες με μια ματιά: σήμα αξίας δίπλα στην τιμή, κρυμμένα τα ακατάλληλα, όλες οι σελίδες σε μία λίστα.
 // @match        https://www.car.gr/*
 // @grant        none
@@ -11,6 +11,32 @@
 // ==/UserScript==
 
 (() => {
+  // ---------------- Αυτόματη ενημέρωση ----------------
+  // Η τελευταία έκδοση από το GitHub κρατιέται στον browser και τρέχει αντί για την εγκατεστημένη, χωρίς «Update» στο Tampermonkey.
+  // Αν δεν ανοίξει σωστά, σημειώνεται ως χαλασμένη και τρέχει ξανά η εγκατεστημένη.
+  const VERSION = '10.0', SRC = 'https://raw.githubusercontent.com/konkornarakis/cargr-helper/main/cargr-axia.user.js';
+  const CODE = 'axia-code', get = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
+  const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+  const newerThan = (a, b) => { const [x, y] = [a, b].map(v => String(v).split('.').map(Number)); return x[0] > y[0] || x[0] === y[0] && (x[1] || 0) > (y[1] || 0); };
+  const versionOf = t => /@namespace\s+axia-cargr/.test(t) && /\}\)\(\);\s*$/.test(t) ? (t.match(/@version\s+(\d+\.\d+)/) || [])[1] : null;
+  if (!window.__axRun) {
+    const c = get(CODE);
+    if (c && c.code && c.v !== c.bad && versionOf(c.code) === c.v && newerThan(c.v, VERSION)) {
+      let started = false;
+      try { const f = new Function(c.code); window.__axRun = c.v; started = true; f(); return; }
+      catch (e) {
+        const saved = put(CODE, { ...c, code: '', bad: c.v, err: String(e).slice(0, 200) });
+        if (started && saved) { location.reload(); return; } // έτρεξε μισή: καθαρή αρχή με την εγκατεστημένη
+      }
+    }
+    window.__axRun = VERSION;
+  }
+  // Τελευταία συμβάντα, για την «Αναφορά προβλήματος»
+  const LOG = [], log = (k, x = '') => { LOG.push(new Date().toTimeString().slice(0, 8) + ' ' + k + ' ' + String(x).slice(0, 300)); if (LOG.length > 60) LOG.shift(); };
+  addEventListener('error', e => { if (e.message) log('σφάλμα', e.message + ' @' + String(e.filename || '').split('?')[0].slice(-40) + ':' + e.lineno); });
+  addEventListener('unhandledrejection', e => log('σφάλμα', e.reason && (e.reason.stack || e.reason.message) || e.reason));
+  const esc = x => String(x ?? '').replace(/[&<>"']/g, ch => '&#' + ch.charCodeAt(0) + ';');
+
   // Το car.gr αλλάζει σελίδα χωρίς νέα φόρτωση, άρα το script φορτώνει παντού και δουλεύει μόνο σε λίστες/αγγελίες αυτοκινήτων.
   const onView = () => /^\/classifieds\/cars\/view\//.test(location.pathname);
   const onCars = () => /^\/(classifieds\/cars|used-cars|cars)(\/|$)/.test(location.pathname);
@@ -85,28 +111,47 @@
     manual: 'Τα έκρυψα εγώ',
     turbo: 'Turbo', crossover: 'Crossover/SUV', robotic: 'Ρομποτικό', fleet: 'Πολλά χλμ/χρόνο', x4: '4x4',
     rental: 'Ενοικίασης', diesel: 'Diesel', phev: 'Plug-in υβριδικό', ev: 'Ηλεκτρικό', region: 'Άλλη περιοχή', damage: 'Με ζημιά',
-    suspicious: 'Ύποπτη τιμή', price: 'Χωρίς τιμή', fresh: 'Καινούργιο',
+    suspicious: 'Ύποπτα φθηνή', price: 'Χωρίς τιμή', fresh: 'Καινούργιο',
     trade: 'Μόνο για εμπόρους', foreign: 'Ξένα νούμερα', wanted: 'Ζητείται (όχι πώληση)',
   };
   // Ό,τι έχει φίλτρο στο car.gr το αποφασίζει το car.gr: το script δεν το κρύβει, εκτός αν το ζητήσεις από τις «κρυμμένες».
   // SOFT: κανονικές αγγελίες, αξιολογούνται όπως όλες. LAST: φαίνονται, αλλά ξεθωριασμένες στο τέλος με τον λόγο.
   const SOFT = ['region', 'diesel', 'phev', 'ev', 'x4', 'crossover', 'fresh'];
   const LAST = ['damage', 'price', 'trade', 'foreign', 'wanted', 'rental'];
+  // «Ύποπτα φθηνή»: φαίνεται με προειδοποίηση, δεν κρύβεται (μπορεί να είναι και πραγματική ευκαιρία).
   const DEFAULTS = {
-    hide: Object.fromEntries(Object.keys(RULES).map(k => [k, !SOFT.includes(k) && !LAST.includes(k)])), mig: 88,
+    hide: Object.fromEntries(Object.keys(RULES).map(k => [k, !SOFT.includes(k) && !LAST.includes(k) && k !== 'suspicious'])), mig: 100,
+    turboRisk: 0, dealMin: 300, estAll: false, diesel: 1.813, // 1,813 €/λ: πανελλαδική μέση τιμή, Δεκέμβριος 2026
     kmYr: 7000, petrol: 1.994, fleetKm: 20000, suspiciousPct: 60, okBand: 700, newCapPct: 85,
     pcFrom: 10000, pcTo: 20799, all: false, maxAds: 600, sort: true,
   };
   const KEY = 'axia-v3';
-  const VERSION = '9.3', SRC = 'https://raw.githubusercontent.com/konkornarakis/cargr-helper/main/cargr-axia.user.js';
-  let S = (() => { try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); const old = s.mig === 88 ? s.hide || {} : Object.fromEntries(Object.entries(s.hide || {}).filter(([k]) => !SOFT.includes(k) && !LAST.includes(k)));
-    return { ...DEFAULTS, ...s, mig: 88, hide: { ...DEFAULTS.hide, ...old } }; } catch { return structuredClone(DEFAULTS); } })();
+  function settings(s) {
+    const m = s.mig || 0, old = Object.fromEntries(Object.entries(s.hide || {}).filter(([k]) => k in RULES && (m >= 88 || !SOFT.includes(k) && !LAST.includes(k)) && (m >= 100 || k !== 'suspicious')));
+    return { ...DEFAULTS, ...s, mig: 100, hide: { ...DEFAULTS.hide, ...old } };
+  }
+  let S = (() => { try { return settings(get(KEY) || {}); } catch { return structuredClone(DEFAULTS); } })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
   let BAN = (() => { try { return JSON.parse(localStorage.getItem(KEY + '-ban') || '{}'); } catch { return {}; } })();
   const saveBan = () => { try { localStorage.setItem(KEY + '-ban', JSON.stringify(BAN)); } catch {} };
   // Ιστορικό: κάθε αγγελία που έχει αναλυθεί, με τιμή, αξία και αλλαγές τιμής
   let HIST = (() => { try { return JSON.parse(localStorage.getItem(KEY + '-hist') || '{}'); } catch { return {}; } })();
-  const HAD_HIST = Object.keys(HIST).length > 0;
+  const HAD_HIST = Object.keys(HIST).length > 0, HAD_OLD = Object.values(HIST).some(h => h.first && h.first < new Date().toISOString().slice(0, 10));
+  // Σημειώσεις σου ανά αγγελία: { id: { s: κατάσταση, n: κείμενο, d: ημερομηνία, t: τίτλος } }
+  let NOTES = get(KEY + '-notes') || {};
+  const saveNotes = () => put(KEY + '-notes', NOTES);
+  const STATUS = { call: 'Πήρα τηλέφωνο', seen: 'Το είδα', offer: 'Έκανα προσφορά', no: 'Δεν κάνει' };
+  const noteText = n => n ? [STATUS[n.s], n.n].filter(Boolean).join(' · ') : '';
+  // Τα στοιχεία που χρειάζεται ο υπολογισμός, ώστε το Ιστορικό να βγάζει την ίδια αξία με τη λίστα και όχι μια παλιά.
+  const HKEY = { c: 'cc', h: 'hp', f: 'fuel' }, RKEY = { m: 'make', o: 'model', r: 'reg', g: 'co2', x: 'taxField', w: 'owners' };
+  const pack = c => { const R = c.rec || {}, o = {}, set = (k, v) => { if (v !== undefined && v !== null && v !== '' && !(typeof v === 'number' && isNaN(v))) o[k] = v; };
+    Object.entries(HKEY).forEach(([k, n]) => set(k, c[n])); Object.entries(RKEY).forEach(([k, n]) => set(k, R[n]));
+    if (c.auto) o.a = 1; if (R.serviceBook) o.b = 1; if (R.imported) o.i = 1; if (!c.rec) o.l = c.slug; if ('drive' in R) o.d = 1; return o; };
+  function histCar(id, h) {
+    const o = h.s; if (!o) return null;
+    const rec = o.l !== undefined ? null : { make: o.m, model: o.o, reg: o.r, co2: o.g ?? NaN, taxField: o.x ?? NaN, owners: o.w ?? NaN, serviceBook: !!o.b, imported: !!o.i, ...(o.d ? { drive: '' } : {}) };
+    return { id, year: h.y, price: h.p, km: h.km ?? NaN, cc: o.c ?? NaN, hp: o.h ?? NaN, fuel: o.f, auto: !!o.a, slug: o.l || '', rec };
+  }
   let histT;
   const saveHist = () => { clearTimeout(histT); histT = setTimeout(() => { try { localStorage.setItem(KEY + '-hist', JSON.stringify(HIST)); } catch {} }, 500); };
   const today = () => new Date().toISOString().slice(0, 10);
@@ -114,9 +159,10 @@
     const c = e.c; if (!c.id || !c.price) return;
     let h = HIST[c.id];
     if (!h) { h = HIST[c.id] = { first: today(), prices: [] }; e.isNew = HAD_HIST; }
+    if (HAD_OLD && h.first === today()) e.isNew = true; // όλη τη μέρα που τη βλέπεις πρώτη φορά, όχι μόνο μέχρι το F5
     if (h.p && h.p !== c.price) { h.prices.push([today(), h.p]); h.prev = h.p; }
     Object.assign(h, { t: c.title, y: c.year, km: c.km, p: c.price, v: Math.round(c.value) || null, d: isNaN(c.diff) ? null : Math.round(c.diff),
-      o: e.out || '', a: c.area || '', last: today(), mod: c.mod || h.mod, cr: c.created || h.cr });
+      o: e.out || '', a: c.area || '', last: today(), mod: c.mod || h.mod, cr: c.created || h.cr, s: pack(c) });
     saveHist();
   }
   // ημερομηνίες καταχώρισης/αλλαγής από τα δεδομένα της σελίδας
@@ -283,15 +329,16 @@
   .ax-pt{display:flex;justify-content:space-between;gap:16px;font-size:13px;margin-bottom:6px}.ax-pt b{font-weight:600;color:#1f2937}.ax-pt span{color:#475569;white-space:nowrap;font-variant-numeric:tabular-nums}
   .ax-pb{height:8px;border-radius:999px;background:#e5ebf4;overflow:hidden}.ax-pb i{display:block;height:100%;width:0;border-radius:999px;background:#1565c0;transition:width .5s}
   .ax-prog.wait .ax-pb i{background:#d97706}.ax-prog.done .ax-pb i{background:#137333}.ax-prog.stop .ax-pb i{background:#b91c1c}
-  #ax-bar .ax-row{display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:nowrap;white-space:nowrap}
+  #ax-bar .ax-row{display:flex;align-items:center;gap:8px 10px;padding:10px 14px;flex-wrap:wrap;white-space:nowrap}
+  #ax-views{display:contents}.ax-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-left:auto}
   .ax-logo{font-weight:700;color:#0d47a1;letter-spacing:.2px}
   .ax-ver{font-weight:500;color:#475569;font-size:12px}.ax-ver a{color:#92400e;background:#fef3c7;border-radius:999px;padding:2px 8px;text-decoration:none;font-weight:600}
-  .ax-stat{padding:4px 10px;border-radius:999px;background:#f1f5fb;color:#334155;white-space:nowrap}
+  .ax-stat{padding:4px 10px;border:1px solid transparent;border-radius:999px;background:#f1f5fb;color:#334155;font:inherit;white-space:nowrap;cursor:pointer}
+  .ax-stat:hover{border-color:#94a3b8}.ax-stat[aria-pressed=true]:not(#ax-mine){background:#0d47a1;color:#fff}.ax-stat.warn{background:#fef3c7;color:#92400e}
   .ax-stat b{font-weight:700}
   .ax-stat.good{background:#e6f4ea;color:#137333}
   .ax-btn{border:1px solid #dbe3f0;background:#fff;border-radius:999px;padding:4px 12px;cursor:pointer;color:#334155;font:inherit;white-space:nowrap}
   .ax-btn:hover{background:#f1f5fb}.ax-btn.on{background:#e8f0fe;border-color:#1565c0;color:#0d47a1}
-  .ax-sp{flex:1}
   .ax-sw{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none;white-space:nowrap;color:#334155}
   .ax-sw input{display:none}.ax-sw i{width:34px;height:20px;border-radius:999px;background:#cbd5e1;position:relative;transition:.2s}
   .ax-sw i:after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:.2s}
@@ -302,17 +349,20 @@
   .ax-tag{display:inline-flex;gap:6px;align-items:center;margin:0 6px 6px 0;padding:4px 10px;border-radius:999px;border:1px solid #cbd5e1;cursor:pointer;background:#fff;font:inherit;color:#334155}
   .ax-tag.hid{background:#334155;border-color:#334155;color:#fff}
   .ax-tag small{opacity:.75}
-  .ax-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px 16px;margin-top:8px}
+  .ax-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:8px 24px;margin-top:8px}
   .ax-grid label{display:flex;justify-content:space-between;align-items:center;gap:8px;color:#475569}
   .ax-grid input{width:82px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}
   .ax-link{color:#0d47a1;cursor:pointer;font-weight:600;font-size:13px}
   .ax-chip{position:relative;display:inline-flex;align-items:center;gap:6px;margin-left:10px;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:700;line-height:20px;white-space:nowrap;cursor:help}
-  .ax-good{background:#137333;color:#fff}.ax-ok{background:#fef3c7;color:#92400e}.ax-bad{background:#f1f5f9;color:#64748b;font-weight:600}.ax-out{background:#fee2e2;color:#b91c1c;font-weight:600}
-  .ax-tip{display:none;position:fixed;z-index:2147483647;pointer-events:none;width:340px;padding:6px 14px;border-radius:12px;background:#0f172a;color:#e2e8f0;font-size:13px;font-weight:400;line-height:1.5;white-space:normal;box-shadow:0 10px 30px #0005;cursor:default}
-  .ax-tip .r{padding:7px 0;border-bottom:1px solid #1e293b}.ax-tip .r:last-child{border:0}.ax-tip .h{display:flex;justify-content:space-between;gap:12px}.ax-tip .h span:first-child{color:#94a3b8}.ax-tip .h span:last-child{color:#fff;font-weight:600;text-align:right}.ax-tip .n{color:#64748b;font-size:11.5px;line-height:1.4;margin-top:2px}.ax-tip b{color:#fff}
+  .ax-good{background:#137333;color:#fff}.ax-ok{background:#fef3c7;color:#92400e}.ax-bad{background:#f1f5f9;color:#64748b;font-weight:600}.ax-out{background:#fee2e2;color:#b91c1c;font-weight:600}.ax-warn{background:#fff7ed;color:#9a3412;box-shadow:inset 0 0 0 1px #fdba74}
+  .ax-chip small{font-size:11.5px;font-weight:500;opacity:.9;margin-left:-4px;white-space:pre}.ax-chip:focus-visible,#ax-bar button:focus-visible,#ax-note button:focus-visible{outline:2px solid #1565c0;outline-offset:2px}
+  .ax-tip{display:none;position:fixed;z-index:2147483647;pointer-events:none;width:340px;padding:6px 14px;border-radius:12px;background:#0f172a;color:#e2e8f0;font-size:13px;font-weight:400;line-height:1.5;white-space:normal;box-shadow:0 10px 30px #0005;cursor:default;box-sizing:border-box;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto}
+  .ax-tip.pin{pointer-events:auto}
+  .ax-tip .r{padding:7px 0;border-bottom:1px solid #1e293b}.ax-tip .r:last-child{border:0}.ax-tip .h{display:flex;justify-content:space-between;gap:12px}.ax-tip .h span:first-child{color:#94a3b8}.ax-tip .h span:last-child{color:#fff;font-weight:600;text-align:right}.ax-tip .n{color:#94a3b8;font-size:11.5px;line-height:1.4;margin-top:2px}.ax-tip b{color:#fff}
   .ax-tip hr{border:0;border-top:2px solid #334155;margin:2px 0}
-  .ax-x{margin-left:8px;padding:2px 9px;border:1px solid #e2e8f0;border-radius:999px;background:#fff;color:#94a3b8;font:600 12px system-ui;cursor:pointer;opacity:0;transition:opacity .15s}
-  li:hover .ax-x{opacity:1}.ax-x:hover{color:#b91c1c;border-color:#fecaca;background:#fef2f2}
+  .ax-x{margin-left:8px;padding:2px 9px;border:1px solid #e2e8f0;border-radius:999px;background:#fff;color:#64748b;font:600 12px system-ui;cursor:pointer;opacity:0;transition:opacity .15s}@media(hover:none){.ax-x{opacity:1}}.ax-x:focus-visible{opacity:1}
+  .ax-noted{margin-left:8px;padding:2px 9px;border:1px solid #c7d2fe;border-radius:999px;background:#eef2ff;color:#3730a3;font:600 12px system-ui;cursor:pointer;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  li:hover .ax-x{opacity:1}#ax-pane .ax-x{opacity:1}.ax-addn.ax-x:hover{color:#3730a3;border-color:#c7d2fe;background:#eef2ff}.ax-x:not(.ax-addn):hover{color:#b91c1c;border-color:#fecaca;background:#fef2f2}
   .ax-gal{position:absolute;inset:0;z-index:5;pointer-events:none;overflow:hidden;border-radius:inherit}
   .ax-gal [hidden]{display:none!important}
   .ax-gal>img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff}
@@ -321,7 +371,7 @@
   .ax-gal>button:hover{background:rgba(15,23,42,.92)}
   .ax-gp{left:0;border-radius:0 8px 8px 0}.ax-gn{right:0;border-radius:8px 0 0 8px}
   .ax-gc{position:absolute;left:8px;bottom:8px;padding:2px 8px;border-radius:6px;background:rgba(15,23,42,.6);color:#fff;font:600 12px system-ui}
-  li.ax-hidden{display:none!important} li.ax-dim{opacity:.55}
+  li.ax-hidden,li.ax-off{display:none!important} li.ax-dim{opacity:.55}
   li.ax-in{animation:axIn .5s ease-out both} @keyframes axIn{from{opacity:0}to{opacity:1}}
   .ax-date{margin-left:4px}
   li.ax-best>*{box-shadow:0 0 0 2px #137333;border-radius:12px}
@@ -337,6 +387,7 @@
   #ax-hist th{position:sticky;top:0;background:#f8fafc;text-align:left;padding:8px;font-weight:600;color:#475569;cursor:pointer;white-space:nowrap}
   #ax-hist td{padding:7px 8px;border-top:1px solid #f1f5f9;white-space:nowrap}
   #ax-hist td a{color:#0d47a1;text-decoration:none;font-weight:600}
+  .ax-hn{max-width:300px;overflow:hidden;text-overflow:ellipsis;color:#3730a3;font-size:12px}
   #ax-hist tr.out td{color:#94a3b8}#ax-hist tr.out td a{color:#94a3b8}
   #ax-vbox{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0;white-space:nowrap}
   #ax-vbox .ax-x{padding:3px 8px;font-size:12px}
@@ -352,7 +403,16 @@
   #ax-pane .ax-ph .ax-copy{min-width:92px;text-align:center}
   #ax-pmsg{position:absolute;left:0;right:0;top:60px;z-index:1;padding:48px 24px;text-align:center;font-size:15px;color:#475569}#ax-pmsg[hidden]{display:none}#ax-pmsg a{color:#1565c0}
   #ax-pane iframe{flex:1;border:0;width:100%}
-  li.ax-sel>*{box-shadow:0 0 0 3px #1565c0!important;border-radius:12px}`;
+  li.ax-sel>*{box-shadow:0 0 0 3px #1565c0!important;border-radius:12px}
+  .ax-slid{position:relative;z-index:25}
+  .ax-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .ax-grid input[type=checkbox]{width:18px;height:18px;accent-color:#1565c0}
+  #ax-note{position:fixed;z-index:60;box-sizing:border-box;width:min(360px,calc(100vw - 16px));padding:14px;border-radius:12px;background:#fff;border:1px solid #dbe3f0;box-shadow:0 10px 30px rgba(15,23,42,.25);font-size:14px;color:#1f2937}
+  #ax-note[hidden],#ax-note [hidden]{display:none}.ax-sts{margin:10px 0 4px}
+  #ax-note textarea,#ax-rep textarea{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#1f2937;font:inherit;resize:vertical}
+  #ax-rep{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,23,42,.5);font-size:14px;color:#1f2937}
+  #ax-rep>div{box-sizing:border-box;width:min(760px,100%);padding:18px;border-radius:14px;background:#fff}#ax-rep textarea{height:min(50vh,420px);font:12px/1.5 ui-monospace,monospace}
+  @media(max-width:700px){#ax-bar{position:static}.ax-pt{flex-wrap:wrap;gap:2px 12px}.ax-pt span{white-space:normal}.ax-chip,.ax-noted{max-width:100%;box-sizing:border-box}.ax-chip{display:inline-block;margin-left:0;border-radius:14px;white-space:normal}.ax-chip small{margin:0;white-space:pre-wrap}#ax-pane,#ax-hist{top:64px;bottom:8px}#ax-pane .ax-ph{flex-wrap:wrap}.ax-keys{display:none}#ax-pane .ax-ph b{flex-basis:60%}.ax-ctl{margin-left:0}}`;
   document.head.appendChild(css);
 
   // ---------------- Ανάγνωση κάρτας ----------------
@@ -576,6 +636,7 @@
   const taxOf = (g, wltp) => { const t = (wltp ? T_WLTP : T_NEDC).find(([to]) => g <= to); return Math.round(g * t[1]); };
   function engineOf(c) {
     const k = mkey(c), y = c.year, f = c.fuel === 'hybrid' ? 'h' : 'p';
+    if (c.fuel === 'diesel' || c.fuel === 'phev') return null; // ο πίνακας έχει μόνο βενζίνη & υβριδικά
     return ENG.find(e => e.m.test(k) && y >= e.y[0] && y <= e.y[1] && (!e.cc || c.cc >= e.cc[0] - 60 && c.cc <= e.cc[1] + 60) && // οι πωλητές στρογγυλεύουν (1.242 → «1.300 cc»)
       (!e.hp || c.hp >= e.hp[0] - 3 && c.hp <= e.hp[1] + 3) && (e.a === undefined || !!c.auto === e.a) && (!e.f || e.f === f)) || null;
   }
@@ -627,11 +688,15 @@
     if (batCover) maint += 2000 * Math.max(0, J - batCover) / 15 / J;
     return (price - SCRAP) / J + S.kmYr / 100 * S.petrol * litres + maint + RATE * (price + SCRAP) / 2;
   }
+  // Στοιχεία που γράφει μόνο η σελίδα της αγγελίας (κάτοχοι, σέρβις, εισαγωγή, CO₂). Μέχρι να έρθουν, η αξία είναι προσωρινή.
+  const pending = c => !c.rec || !('drive' in c.rec);
+  let ahead = 0, lite = false; // ahead: υπολογισμός για αργότερα (σε χρόνια) · lite: μόνο το ποσό, χωρίς ανάλυση
   function value(c) {
     c.value = NaN; c.diff = NaN; c.tip = null;
-    if (!c.year || !c.price || c.fuel === 'diesel' || c.fuel === 'phev') return null; // το μοντέλο κόστους δεν καλύπτει diesel & plug-in
+    const rough = c.fuel === 'diesel' || c.fuel === 'phev'; // ο πίνακας δεν τα καλύπτει: μόνο αν το ζητήσεις, ως χοντρική εκτίμηση
+    if (!c.year || !c.price || rough && !S.estAll) return null;
     const regM = +((String(c.rec?.reg || '').match(/^(\d{1,2})\s*\//) || [])[1]) || 0;
-    const age = Math.max(0.1, NOW_Y - (c.year + (regM ? (regM - 1) / 12 : 0.5))); // με τον μήνα ταξινόμησης, όπως στον πίνακά σου
+    const age = Math.max(0.1, NOW_Y + ahead - (c.year + (regM ? (regM - 1) / 12 : 0.5))); // με τον μήνα ταξινόμησης, όπως στον πίνακά σου
     const kmUnknown = isNaN(c.km), km = kmUnknown ? age * 12000 : c.km;
     const kmyr = km / age, fleet = kmyr > S.fleetKm;
     const make = mkey(c).split(' ')[0];
@@ -641,10 +706,10 @@
     const estL = full ? (c.cc >= 1700 ? 4.6 : 3.9) : c.fuel === 'hybrid' ? (c.auto ? 5.9 : 5.2) :
       (c.cc <= 1050 ? 5.9 : c.cc <= 1300 ? 6.3 : c.cc <= 1600 ? 6.8 : 7.5) + (c.auto ? 0.3 : 0);
     const litres = isNaN(run.litres) ? estL : run.litres;
-    const fuel = c.fuel === 'ev' ? S.kmYr * 0.15 * 1.15 * KWH : S.kmYr / 100 * S.petrol * litres;
+    const fuel = c.fuel === 'ev' ? S.kmYr * 0.15 * 1.15 * KWH : S.kmYr / 100 * (c.fuel === 'diesel' ? S.diesel : S.petrol) * litres;
     let tax = run.tax, taxNote = run.taxNote;
     if (isNaN(tax)) { // CO₂ από την εκτιμώμενη κατανάλωση (επίσημη ≈ πόλης ÷ 1,38)
-      const g = Math.round(estL / 1.38 * 23.3); tax = taxOf(g, c.year >= 2021); taxNote = 'εκτίμηση: άγνωστος κινητήρας (~' + g + ' g/km)';
+      const g = Math.round(estL / 1.38 * 23.3); tax = taxOf(g, c.year >= 2021); taxNote = 'εκτίμηση: ' + (rough ? RULES[c.fuel] : 'άγνωστος κινητήρας') + ' (~' + g + ' g/km)';
     }
     const fuelNote = isNaN(run.litres) ? 'εκτίμηση από κυβικά: άγνωστος κινητήρας' : run.fuelNote;
     // Εγγύηση στην Ελλάδα (χρόνια από 1η ταξινόμηση / χλμ): Toyota Relax 11/200.000 & Suzuki Care+ 10/200.000 με σέρβις στο δίκτυο,
@@ -658,10 +723,11 @@
     const R0 = c.rec || {};
     // Ρίσκο όπως στον πίνακά σου: εισαγωγή/στόλος = υψηλό, εγγύηση, 1 κάτοχος + βιβλίο σέρβις = καλό (δηλώσεις του πωλητή)
     const riskKey = fleet ? 'fleet' : R0.imported ? 'import' : warranty ? 'warranty' : R0.owners === 1 && R0.serviceBook ? 'good' : 'unknown';
-    const risk = { fleet: RISK.fleet, import: RISK.fleet, warranty: RISK.warranty, good: RISK.good, unknown: RISK.unknown }[riskKey];
+    const turbo = isTurbo(c) ? Math.max(0, S.turboRisk) : 0; // 0 από προεπιλογή, όπως στον πίνακα
+    const risk = { fleet: RISK.fleet, import: RISK.fleet, warranty: RISK.warranty, good: RISK.good, unknown: RISK.unknown }[riskKey] + turbo;
     const riskTxt = { fleet: 'υψηλό (πολλά χλμ/χρόνο)', import: 'υψηλό (εισαγωγή)', warranty: 'μάλλον σε εγγύηση', good: 'καλό (1 κάτοχος, βιβλίο σέρβις)', unknown: 'άγνωστο ιστορικό' }[riskKey];
     // Ο τύπος αλλάζει μόνο μαζί με τον πίνακα «Σύγκριση αυτοκινήτων». Το turbo το λέμε, δεν το βάζουμε στο ποσό.
-    const extra = isTurbo(c) ? ' · το turbo δεν μετράει εδώ' : isRobotic(c) ? ' · το ρομποτικό δεν μετράει εδώ' : '';
+    const extra = turbo ? ' · μαζί ' + eur(turbo) + ' για το turbo (ρύθμισή σου)' : isTurbo(c) ? ' · το turbo δεν μετράει εδώ' : isRobotic(c) ? ' · το ρομποτικό δεν μετράει εδώ' : '';
     const wLeft = warranty ? Math.min(W[0] - age, (W[1] - km) / S.kmYr) : 0;
     const wear = AGE_W * age + (1 - AGE_W) * km / KM_WEAR;
     const J = Math.max(1, (LIFE - wear) / (AGE_W + (1 - AGE_W) * S.kmYr / KM_WEAR));
@@ -671,29 +737,33 @@
     if (full) maint += 2000 * Math.max(0, J - Math.max(0, batCover - age)) / 15 / J;
     const ref = c.auto ? refCost(21750, 3.9, 11) : refCost(17090, 5.0, 0);
     const v = Math.max(SCRAP, (ref + SCRAP / J - RATE * SCRAP / 2 - fuel - tax - maint - risk / J) / (1 / J + RATE / 2));
+    c.value = v; c.diff = c.price - v;
+    const verdict = fleet ? 'fleet' : c.fuel !== 'ev' && c.price < v * S.suspiciousPct / 100 ? 'suspicious' : null;
+    if (ahead || lite) return verdict;
+    const next = { ...c }; ahead = 1 / 12; value(next); ahead = 0;
+    const fall = Math.round((v - next.value) / 5) * 5;
     const np = (NEW.find(([re]) => re.test(mkey(c))) || [])[1];
     const key = mkey(c);
     // Τιμή άλλης χρονιάς δείχνουμε μόνο αν απέχει έως 1 χρόνο· αλλιώς η σύγκριση δεν λέει τίποτα.
     const gen0 = newPriceFor(key, c.year, full, c), gen = gen0 && Math.abs(gen0.year - c.year) <= 1 ? gen0 : null;
     const yr = n => (Math.round(n / 10) * 10).toLocaleString('el-GR') + ' €/χρόνο';
     const spare = ref - fuel - tax - maint - risk / J, one = x => x.toFixed(1).replace('.', ',');
-    c.value = v; c.diff = c.price - v;
-    c.tip = [['Αξία για σένα', '<b>' + eur(v) + '</b>'], ['Ζητάει', eur(c.price)], null,
+    c.tip = [['Αξία για σένα', '<b>' + eur(v) + '</b>', rough ? 'χοντρική εκτίμηση: ο πίνακάς σου δεν καλύπτει ' + RULES[c.fuel] : pending(c) ? 'προσωρινή: δεν έχω δει ακόμα κατόχους, βιβλίο σέρβις και εισαγωγή' : ''], ['Ζητάει', eur(c.price), verdict === 'suspicious' ? 'κάτω από το ' + S.suspiciousPct + '% της αξίας: μπορεί να είναι ευκαιρία, μπορεί και απάτη. Μη δώσεις προκαταβολή πριν το δεις' : ''], null,
       ['Κόστος καινούργιου', yr(ref), 'το μέτρο σύγκρισης: ' + (c.auto ? 'Yaris Hybrid' : 'Swift 1.2') + ', αγορά και έξοδα μαζί'],
       ['− Καύσιμο', yr(fuel), c.fuel === 'ev' ? 'εκτίμηση ρεύματος' : one(litres) + ' l/100 · ' + fuelNote],
       ['− Τέλη', Math.round(tax) + ' €/χρόνο', taxNote],
       ['− Συντήρηση', yr(maint), 'υπόθεση του πίνακά σου: 200 € + 30 € ανά χρόνο φθοράς' + (full ? ' + μπαταρία' : '')],
       ['− Ρίσκο', yr(risk / J), riskTxt + ' · ' + eur(risk) + ' σε όλη τη ζωή του' + extra],
       ['Μένουν για αγορά', yr(spare), 'για ' + J.toFixed(0) + ' χρόνια που του μένουν, μείον 3% κόστος χρήματος = η αξία'],
+      fall > 0 ? ['Σε έναν μήνα', '−' + fall + ' €', fall > 200 ? 'αλλάζει εγγύηση ή ρίσκο' : 'παλιώνει, ακόμα κι αν δεν αλλάξει τίποτα άλλο'] : null,
       ['Εγγύηση', warranty ? 'μάλλον, ' + (wLeft >= 1 ? 'άλλα ' + one(wLeft) + ' χρόνια' : 'λιγότερο από χρόνο') : 'όχι/άγνωστη', W[0] ? 'όροι μάρκας: ' + W[0] + ' χρόνια' + (W[1] < 1e9 ? ' / ' + (W[1] / 1000) + '.000 χλμ' : '') : ''],
       ['Οδηγήθηκε', kmUnknown ? 'άγνωστα χλμ' : one(kmyr / 1000) + 'χ. χλμ/χρόνο', kmUnknown ? 'η αγγελία δεν γράφει χλμ: υπολογίζω 12.000/χρόνο' : ''],
       np ? ['Καινούργιο σήμερα', eur(np), 'βασική έκδοση'] : null,
       gen ? ['Καινούργιο το ' + c.year, (gen.exact ? '' : '≈') + eur(gen.price) + (full ? ' (υβριδ.)' : '') + (gen.exact ? '' : ' (τιμή ' + gen.year + ')') + ' · ζητάει ' + Math.round(c.price / gen.price * 100) + '%', gen.note || 'τιμή καταλόγου βασικής έκδοσης'] : null,
       c.created ? ['Στην αγορά', days(c.created) + ' ημέρες'] : null];
-    if (fleet) return 'fleet';
-    if (c.fuel !== 'ev' && c.price < v * S.suspiciousPct / 100) return 'suspicious';
-    return null;
+    return verdict;
   }
+  const diff100 = c => Math.round(c.diff / 100) * 100, isDeal = c => diff100(c) <= -Math.max(0, S.dealMin);
 
   // ---------------- Σελίδα ----------------
   const cars = new Map();
@@ -701,27 +771,36 @@
 
   // Κείμενο & χρώμα του σήματος, ίδιο σε λίστα και αγγελία
   function badge(c, out) {
-    const d = Math.round(c.diff / 100) * 100;
+    const d = diff100(c);
+    if (out === 'suspicious') return ['ax-warn', '⚠ Ύποπτα φθηνή · −' + eur(-d)];
     if (out) return ['ax-out', '✕ ' + RULES[out]];
     if (isNaN(d)) return ['ax-bad', (c.fuel === 'diesel' || c.fuel === 'phev' ? RULES[c.fuel] + ' · ' : '') + 'χωρίς υπολογισμό αξίας'];
-    if (d <= -300) return ['ax-good', 'Ευκαιρία · −' + eur(-d)];
+    if (isDeal(c)) return ['ax-good', 'Ευκαιρία · −' + eur(-d)];
     if (d <= S.okBand) return ['ax-ok', 'Σωστή τιμή'];
     return ['ax-bad', '+' + eur(d)];
   }
-  const worth = (c, out) => { const d = Math.round(c.diff / 100) * 100; return out ? `Εκτός κριτηρίων: ${RULES[out]}` : isNaN(d) ? 'Χωρίς υπολογισμό αξίας' : `Αξία για μένα ≈ ${eur(c.value)} (διαφορά ${d > 0 ? '+' : ''}${d.toLocaleString('el-GR')} €)`; };
+  const isBad = e => !!e.out && e.out !== 'suspicious'; // εκτός κριτηρίων (η ύποπτα φθηνή δεν είναι)
+  // Το σήμα ως στοιχείο, ίδιο σε λίστα, παράθυρο και σελίδα αγγελίας
+  function chipEl(c, out) {
+    const s = document.createElement('span'), [cls, txt] = badge(c, out);
+    s.className = 'ax-chip ' + cls; s.textContent = txt;
+    const tmp = !(out && out !== 'suspicious') && !isNaN(c.diff) && (c.fuel === 'diesel' || c.fuel === 'phev' ? 'χοντρικά' : pending(c) ? 'προσωρινή' : '');
+    if (tmp) { const x = document.createElement('small'); x.textContent = ' · ' + tmp; s.appendChild(x); s.classList.add('ax-tmp'); }
+    if (c.tip) { s._tip = tipHtml(c.tip); s.tabIndex = 0; s.setAttribute('role', 'button'); s.setAttribute('aria-label', s.textContent + '. Πάτα για ανάλυση'); }
+    return s;
+  }
+  const worth = (c, out) => { const d = Math.round(c.diff / 100) * 100; return out && out !== 'suspicious' ? `Εκτός κριτηρίων: ${RULES[out]}` : isNaN(d) ? 'Χωρίς υπολογισμό αξίας' : `Αξία για μένα ≈ ${eur(c.value)} (διαφορά ${d > 0 ? '+' : ''}${d.toLocaleString('el-GR')} €)`; };
 
   function paint(e) {
     const { li, c } = e;
-    li.querySelectorAll('.ax-chip,.ax-x,.ax-new,.ax-drop-p').forEach(x => x.remove());
+    li.querySelectorAll('.ax-chip,.ax-x,.ax-new,.ax-drop-p,.ax-noted').forEach(x => x.remove());
     li.classList.remove('ax-hidden', 'ax-dim', 'ax-best');
     const r = rule(c), v = value(c);
     e.out = r || v;
     record(e);
     if (e.out && S.hide[e.out]) { li.classList.add('ax-hidden'); return; }
-    const s = document.createElement('span'), [cls, txt] = badge(c, e.out);
-    if (e.out) li.classList.add('ax-dim');
-    s.className = 'ax-chip ' + cls; s.textContent = txt;
-    if (c.tip) s._tip = tipHtml(c.tip);
+    const s = chipEl(c, e.out);
+    if (isBad(e)) li.classList.add('ax-dim');
     const priceEl = [...li.querySelectorAll('*')].filter(x => !x.closest('.ax-chip,.axia-chip') && /^[\d.]+\s*€$/.test(x.textContent.trim())).pop();
     (priceEl || li.querySelector('a')).after(s);
     const x = document.createElement('button');
@@ -730,33 +809,53 @@
     x.title = e.out === 'manual' ? 'Να ξαναεμφανίζεται' : 'Κρύψε αυτή την αγγελία για πάντα';
     x.onclick = ev => { ev.preventDefault(); ev.stopPropagation();
       if (BAN[c.id]) delete BAN[c.id]; else BAN[c.id] = 1; saveBan(); paint(e); arrange(); };
-    s.after(x);
+    const nb = noteBtn(c.id, c.title, () => { paint(e); arrange(); }); s.after(x);
+    if (nb.className === 'ax-noted') s.after(nb); else x.after(nb);
     const h = HIST[c.id];
     if (h && h.prev && h.prev > c.price) { const b = document.createElement('span'); b.className = 'ax-drop-p'; b.textContent = '↓ ' + eur(h.prev - c.price); b.title = 'Έπεσε η τιμή από ' + h.prev.toLocaleString('el-GR') + ' €'; s.after(b); }
     if (e.isNew) { const b = document.createElement('span'); b.className = 'ax-new'; b.textContent = 'ΝΕΑ'; b.title = 'Δεν την είχες ξαναδεί'; s.after(b); }
   }
 
+  // Τι δείχνει η λίστα: '' όλες, αλλιώς μόνο όσες ταιριάζουν στο κουμπί που πάτησες στην μπάρα
+  let VIEW = '';
+  const VIEWS = {
+    good: [e => !e.out && isDeal(e.c), 'ευκαιρία', 'ευκαιρίες', 'Ζητάνε λιγότερα από την αξία τους για σένα'],
+    warn: [e => e.out === 'suspicious', 'ύποπτα φθηνή', 'ύποπτα φθηνές', 'Πολύ κάτω από την αξία: ή ευκαιρία ή απάτη'],
+    fresh: [e => !isBad(e) && e.isNew, 'νέα', 'νέες', 'Τις είδες πρώτη φορά σήμερα'],
+    drop: [e => !isBad(e) && HIST[e.c.id]?.prev > e.c.price, 'φθήνυνε', 'φθήνυναν', 'Έπεσε η τιμή από τότε που τις πρωτοείδες'],
+    note: [e => NOTES[e.c.id], 'με σημείωση', 'με σημείωση', 'Έχεις γράψει κάτι'],
+  };
+  const isHid = e => !!(e.out && S.hide[e.out]);
   function arrange() {
     const vis = [...cars.values()].filter(e => e.li.parentElement === list);
     if (S.sort) {
-      const key = e => e.out ? 1e9 : isNaN(e.c.diff) ? 5e8 : e.c.diff;
+      // Οι ύποπτα φθηνές μπαίνουν αμέσως μετά τις ευκαιρίες, όχι πρώτες.
+      const key = e => isBad(e) ? 1e9 : isNaN(e.c.diff) ? 5e8 : e.out ? -S.dealMin + 51 : e.c.diff;
       vis.sort((a, b) => key(a) - key(b)).forEach(e => list.appendChild(e.li));
       const mine = new Set(vis.map(e => e.li));
       [...list.children].filter(li => !mine.has(li)).forEach(li => list.appendChild(li));
-      const first = vis.find(e => !e.out && e.c.diff <= -300);
+      vis.forEach(e => e.li.classList.remove('ax-best'));
+      const first = vis.find(e => !e.out && isDeal(e.c));
       if (first) first.li.classList.add('ax-best');
     }
     // στατιστικά
-    let mine = 0, good = 0; const hid = {};
+    let mine = 0; const hid = {}, n = Object.fromEntries(Object.keys(VIEWS).map(k => [k, 0]));
     cars.forEach(e => {
-      if (e.out && S.hide[e.out]) hid[e.out] = (hid[e.out] || 0) + 1;
-      else if (!e.out) { mine++; if (e.c.diff <= -300) good++; }
+      if (isHid(e)) { hid[e.out] = (hid[e.out] || 0) + 1; return; }
+      if (!isBad(e)) mine++;
+      for (const k in VIEWS) if (VIEWS[k][0](e)) n[k]++;
     });
-    const nh = Object.values(hid).reduce((a, b) => a + b, 0);
-    bar.querySelector('#ax-mine').innerHTML = `<b>${mine}</b> για σένα`;
-    bar.querySelector('#ax-good').innerHTML = `<b>${good}</b> ${good === 1 ? 'ευκαιρία' : 'ευκαιρίες'}`;
-    bar.querySelector('#ax-good').style.display = good ? '' : 'none';
-    bar.querySelector('#ax-hidbtn').textContent = `${nh} κρυμμένες ▾`;
+    if (VIEW && !n[VIEW]) VIEW = '';
+    cars.forEach(e => e.li.classList.toggle('ax-off', !!VIEW && !VIEWS[VIEW][0](e)));
+    const nh = Object.values(hid).reduce((a, b) => a + b, 0), top = Object.entries(hid).sort((a, b) => b[1] - a[1]);
+    bar.querySelector('#ax-views').innerHTML = Object.entries(VIEWS).filter(([k]) => n[k]).map(([k, [, one, many, tip]]) =>
+      `<button class="ax-stat ${k}" data-v="${k}" aria-pressed="${VIEW === k}" title="${tip}. Πάτα για να δεις μόνο αυτές"><b>${n[k]}</b> ${n[k] === 1 ? one : many}</button>`).join('') +
+      `<button class="ax-stat" id="ax-mine" data-v="" aria-pressed="${!VIEW}" title="Όλες όσες ταιριάζουν στα κριτήριά σου"><b>${mine}</b> για σένα</button>`;
+    bar.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { VIEW = VIEW === b.dataset.v ? '' : b.dataset.v; arrange();
+      const y = bar.parentElement.getBoundingClientRect().top; if (y < 0) scrollBy(0, y - 80); galleries(); driveCheck(); });
+    const hb = bar.querySelector('#ax-hidbtn'); hb.style.display = nh || Object.keys(S.hide).some(k => S.hide[k]) ? '' : 'none';
+    hb.textContent = nh === 1 ? `1 κρυμμένη: ${RULES[top[0][0]]} ▾` : nh ? `${nh} κρυμμένες: ${top[0][1] === nh ? '' : 'κυρίως '}${RULES[top[0][0]]} ▾` : 'Καμία κρυμμένη ▾';
+    hb.title = top.map(([k, x]) => `${RULES[k]}: ${x}`).join('\n');
     // tags κρυμμένων: όλες οι κατηγορίες που εμφανίζονται στη σελίδα
     const all = {}; cars.forEach(e => new Set([e.out, ...(e.c.soft || [])]).forEach(k => { if (k) all[k] = (all[k] || 0) + 1; }));
     bar.querySelector('#ax-tags').innerHTML = Object.keys(all).length ? Object.entries(all).sort((a, b) => b[1] - a[1]).map(([k, n]) =>
@@ -788,14 +887,12 @@
     bar.innerHTML = `
       <div class="ax-row">
         <span class="ax-logo">✦ Αξία <small class="ax-ver" >έκδοση ${VERSION}</small></span>
-        <span class="ax-stat good" id="ax-good"></span>
-        <span class="ax-stat" id="ax-mine"></span>
+        <span id="ax-views"></span>
         <button class="ax-btn" id="ax-hidbtn"></button>
-        <span class="ax-sp"></span>
-        <label class="ax-sw" title="Φέρνει τις αγγελίες όλων των σελίδων σε αυτή τη λίστα"><input type="checkbox" id="ax-all"><i></i>Όλες οι σελίδες</label>
+        <span class="ax-ctl"><label class="ax-sw" title="Φέρνει τις αγγελίες όλων των σελίδων σε αυτή τη λίστα. Τις θυμάται για 15 λεπτά. Αν το κλείσεις και το ανοίξεις, το επόμενο F5 τις φέρνει ξανά."><input type="checkbox" id="ax-all"><i></i>Όλες οι σελίδες</label>
         <label class="ax-sw"><input type="checkbox" id="ax-sort"><i></i>Καλύτερες πρώτα</label>
         <button class="ax-btn" id="ax-histbtn" title="Όλες οι αγγελίες που έχουν αναλυθεί">📒 Ιστορικό</button>
-        <button class="ax-btn" id="ax-gear" title="Ρυθμίσεις">⚙</button>
+        <button class="ax-btn" id="ax-gear" title="Ρυθμίσεις" aria-label="Ρυθμίσεις">⚙</button></span>
       </div>
       <div class="ax-prog" hidden role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="ax-pt"><b></b><span></span></div><div class="ax-pb"><i></i></div></div>
       <div class="ax-drop" id="ax-hid"><div class="ax-hint">Πάτα μια κατηγορία για να τη δεις ή να την κρύψεις. Περιοχή, καύσιμο, 4x4 κ.λπ. τα ορίζουν τα φίλτρα του car.gr.</div><div id="ax-tags"></div></div>
@@ -805,13 +902,17 @@
           <label>Βενζίνη €/λίτρο <input type="number" data-n="petrol" step="0.01"></label>
           <label>«Στόλος» πάνω από χλμ/χρόνο <input type="number" data-n="fleetKm" step="1000"></label>
           <label>«Ύποπτη» κάτω από % αξίας <input type="number" data-n="suspiciousPct" step="5"></label>
+          <label>«Ευκαιρία» από −€ <input type="number" data-n="dealMin" step="100" min="0"></label>
           <label>«Σωστή τιμή» έως +€ <input type="number" data-n="okBand" step="100"></label>
-
+          <label title="0 = όπως στον πίνακά σου. Αφαιρείται από την αξία κάθε turbo.">Επιπλέον ρίσκο turbo, € <input type="number" data-n="turboRisk" step="100" min="0"></label>
+          <label title="Ο πίνακάς σου δεν καλύπτει diesel και plug-in. Το ποσό θα είναι χοντρικό."><span>Χοντρική αξία σε diesel, plug-in</span> <input type="checkbox" id="ax-est"></label>
+          <label>Diesel €/λίτρο <input type="number" data-n="diesel" step="0.01"></label>
           <label>«Άλλη περιοχή» εκτός Τ.Κ. από <input type="number" data-n="pcFrom" step="100"></label>
           <label>Τ.Κ. έως <input type="number" data-n="pcTo" step="100"></label>
           <label>«Όλες οι σελίδες»: έως αγγελίες <input type="number" data-n="maxAds" step="50"></label>
         </div>
-        <div style="margin-top:10px"><span class="ax-link" id="ax-reset">Επαναφορά</span></div>
+        <div class="ax-acts"><button class="ax-btn" id="ax-report">Αναφορά προβλήματος</button><button class="ax-btn" id="ax-save">Κατέβασε αντίγραφο</button><button class="ax-btn" id="ax-load">Επαναφορά από αντίγραφο</button><button class="ax-btn" id="ax-reset">Αρχικές ρυθμίσεις</button><input type="file" id="ax-file" accept=".json,application/json" hidden></div>
+        <div class="ax-hint" id="ax-bk"></div>
       </div>`;
     list.parentElement.insertBefore(bar, list);
     if (newer === null) { newer = ''; checkVersion(); } else showNewer();
@@ -820,10 +921,96 @@
     bar.querySelectorAll('[data-n]').forEach(i => { i.value = S[i.dataset.n]; i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S[i.dataset.n] = v; save(); refresh(); } }; });
     const toggle = (btn, panel, other) => { $(btn).onclick = () => { $(other).classList.remove('open'); $(panel).classList.toggle('open'); }; };
     toggle('#ax-hidbtn', '#ax-hid', '#ax-set'); toggle('#ax-gear', '#ax-set', '#ax-hid');
+    $('#ax-est').checked = S.estAll; $('#ax-est').onchange = e => { S.estAll = e.target.checked; save(); refresh(); };
+    $('#ax-report').onclick = showReport; $('#ax-save').onclick = backup; $('#ax-load').onclick = () => $('#ax-file').click();
+    $('#ax-file').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(restore); e.target.value = ''; };
+    backupAge();
     $('#ax-histbtn').onclick = toggleHist;
     $('#ax-sort').onchange = e => { S.sort = e.target.checked; save(); refresh(); };
-    $('#ax-all').onchange = e => { S.all = e.target.checked; save(); if (S.all) loadAll(); else progress(); };
-    $('#ax-reset').onclick = () => { S = structuredClone(DEFAULTS); save(); bar.remove(); bar = null; buildBar(); refresh(); };
+    $('#ax-all').onchange = e => { S.all = e.target.checked; save(); if (S.all) pagesClean(true).then(loadAll); else progress(); };
+    $('#ax-reset').onclick = () => { if (!confirm('Να γυρίσουν όλες οι ρυθμίσεις όπως ήταν στην αρχή; Το ιστορικό, οι σημειώσεις και όσες έκρυψες μένουν.')) return; S = structuredClone(DEFAULTS); save(); bar.remove(); bar = null; buildBar(); refresh(); };
+  }
+
+  // ---------------- Σημειώσεις ----------------
+  const noteEl = document.createElement('div'); noteEl.id = 'ax-note'; noteEl.hidden = true; document.body.appendChild(noteEl);
+  const closeNote = () => { noteEl.hidden = true; };
+  function editNote(id, title, at, after) {
+    const n = NOTES[id] || {};
+    noteEl.innerHTML = `<b>${esc(title)}</b><div class="ax-sts">${Object.entries(STATUS).map(([k, t]) => `<button class="ax-tag ${n.s === k ? 'hid' : ''}" data-st="${k}">${t}</button>`).join('')}</div>
+      <textarea rows="3" maxlength="500" placeholder="π.χ. έδωσα 7.800 €, θα με πάρει Δευτέρα" aria-label="Σημείωση">${esc(n.n || '')}</textarea>
+      <div class="ax-acts"><button class="ax-btn on" data-a="ok">Αποθήκευση</button><button class="ax-btn" data-a="del" ${NOTES[id] ? '' : 'hidden'}>Διαγραφή</button><button class="ax-btn" data-a="no">Άκυρο</button></div>`;
+    let st = n.s || '';
+    noteEl.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { st = st === b.dataset.st ? '' : b.dataset.st; noteEl.querySelectorAll('[data-st]').forEach(x => x.classList.toggle('hid', x.dataset.st === st)); });
+    const ta = noteEl.querySelector('textarea');
+    const end = () => { closeNote(); after(); };
+    noteEl.querySelector('[data-a=ok]').onclick = () => { const t = ta.value.trim(); if (t || st) NOTES[id] = { s: st, n: t, d: today(), t: title }; else delete NOTES[id];
+      if (saveNotes()) end(); else { log('σημείωση', 'δεν αποθηκεύτηκε'); ta.setCustomValidity('Δεν αποθηκεύτηκε: γέμισε ο χώρος του browser'); ta.reportValidity(); } };
+    noteEl.querySelector('[data-a=del]').onclick = () => { delete NOTES[id]; saveNotes(); end(); };
+    noteEl.querySelector('[data-a=no]').onclick = closeNote;
+    noteEl.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Escape') closeNote(); };
+    noteEl.hidden = false;
+    const q = at.getBoundingClientRect(), w = noteEl.offsetWidth, h = noteEl.offsetHeight;
+    noteEl.style.left = Math.max(8, Math.min(q.left, innerWidth - w - 8)) + 'px';
+    noteEl.style.top = Math.max(8, q.bottom + 8 + h <= innerHeight ? q.bottom + 8 : q.top - h - 8) + 'px';
+    ta.focus();
+  }
+  function noteBtn(id, title, after) {
+    const b = document.createElement('button'), t = noteText(NOTES[id]);
+    b.className = t ? 'ax-noted' : 'ax-x ax-addn'; b.textContent = t ? '📝 ' + (t.length > 46 ? t.slice(0, 45) + '…' : t) : 'Σημείωση'; b.title = t ? t + ' (' + NOTES[id].d + ')' : 'Γράψε κάτι για αυτή την αγγελία';
+    b.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); editNote(id, title, b, after); };
+    return b;
+  }
+
+  // ---------------- Αντίγραφο ασφαλείας ----------------
+  const backupAge = () => { const t = get(KEY + '-bk'), el = bar && bar.querySelector('#ax-bk'); if (el) el.textContent = 'Ιστορικό, σημειώσεις, κρυμμένες και ρυθμίσεις υπάρχουν μόνο σε αυτόν τον browser. ' + (t ? `Τελευταίο αντίγραφο: ${ago(new Date(t).toISOString())}.` : 'Δεν έχεις κατεβάσει αντίγραφο ακόμα.'); };
+  const download = (name, text, type) => { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([text], { type })); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
+  function backup() {
+    download(`axia-cargr-${today()}.json`, JSON.stringify({ app: 'axia-cargr', v: VERSION, at: today(), settings: S, hist: HIST, notes: NOTES, ban: BAN }), 'application/json');
+    put(KEY + '-bk', Date.now()); backupAge();
+  }
+  // Συγχωνεύει: δεν σβήνει τίποτα από όσα έχεις ήδη. Αν υπάρχει και στα δύο, κρατάει το πιο πρόσφατο.
+  function restore(text) {
+    const el = bar.querySelector('#ax-bk'), plain = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {};
+    let b; try { b = JSON.parse(text); } catch {}
+    if (!b || b.app !== 'axia-cargr') { el.textContent = 'Αυτό το αρχείο δεν είναι αντίγραφο του script. Δεν άλλαξε τίποτα.'; return; }
+    const ids = o => Object.entries(plain(o)).filter(([k, v]) => /^\d+$/.test(k) && v);
+    const H = { ...HIST }, N = { ...NOTES }, B = { ...BAN };
+    ids(b.hist).forEach(([k, h]) => { const o = H[k]; if (!o) H[k] = h; else { const [a, z] = (h.last || '') > (o.last || '') ? [h, o] : [o, h]; H[k] = { ...z, ...a, first: [h.first, o.first].filter(Boolean).sort()[0] }; } });
+    ids(b.notes).forEach(([k, n]) => { if (!N[k] || (n.d || '') > (N[k].d || '')) N[k] = { s: STATUS[n.s] ? n.s : '', n: String(n.n || '').slice(0, 500), d: String(n.d || ''), t: String(n.t || '') }; });
+    ids(b.ban).forEach(([k]) => { B[k] = 1; });
+    const before = [HIST, NOTES, BAN];
+    if (!(put(KEY + '-hist', H) && put(KEY + '-notes', N) && put(KEY + '-ban', B))) { [HIST, NOTES, BAN].forEach((x, i) => put(KEY + ['-hist', '-notes', '-ban'][i], before[i])); el.textContent = 'Δεν χώρεσε στον browser. Δεν άλλαξε τίποτα.'; return; }
+    HIST = H; NOTES = N; BAN = B;
+    const nums = Object.fromEntries(Object.entries(plain(b.settings)).filter(([k, v]) => k in DEFAULTS && typeof v === typeof DEFAULTS[k]));
+    S = settings({ ...S, ...nums }); save();
+    bar.remove(); bar = null; buildBar(); refresh();
+    bar.querySelector('#ax-set').classList.add('open'); bar.querySelector('#ax-bk').textContent = `Έγινε: ${ids(b.hist).length} αγγελίες ιστορικού, ${ids(b.notes).length} σημειώσεις, ${ids(b.ban).length} κρυμμένες.`;
+  }
+
+  // ---------------- Αναφορά προβλήματος ----------------
+  // Ό,τι χρειάζεται για να βρεθεί ένα λάθος χωρίς screenshot. Χωρίς λογαριασμό, σημειώσεις, τοποθεσία ή κείμενα πωλητών.
+  function report() {
+    const on = [...cars.values()], by = {}; on.forEach(e => { const k = e.out || (isNaN(e.c.diff) ? 'χωρίς αξία' : pending(e.c) ? 'προσωρινή' : 'πλήρης'); by[k] = (by[k] || 0) + 1; });
+    const shape = (el, d = 0) => { if (d > 9 || /^(svg|path)$/i.test(el.tagName)) return ''; const cls = String(el.getAttribute('class') || '').split(/\s+/).filter(x => !/^ax-/.test(x)).slice(0, 5).join('.');
+      return ' '.repeat(d) + el.tagName.toLowerCase() + (cls ? '.' + cls : '') + '\n' + [...el.children].filter(x => !/^ax-/.test(x.className || '')).map(x => shape(x, d + 1)).join(''); };
+    const near5 = on.filter(e => e.li.isConnected && e.li.offsetParent).slice(0, 5), c0 = get(CODE) || {}, q = new URL(location.href);
+    const list5 = near5.map(e => { const P = (PHOTOS[e.c.id] || []).flat(), im = e.li.querySelector('img'); return [`${e.c.id} ${e.c.title} | ${e.c.price} € | αξία ${Math.round(e.c.value)} | ${e.out || '-'} | ${pending(e.c) ? 'προσωρινή' : 'πλήρης'}`,
+      `  χλμ ${e.c.km}, ${e.c.cc} cc, ${e.c.hp} hp, ${e.c.fuel}, ${e.c.auto ? 'αυτόματο' : 'χειροκίνητο'}, ${e.c.rec?.reg || 'χωρίς στοιχεία'}`,
+      `  μετρητής ${e.li.querySelector('.ax-gc')?.textContent || '-'}, διευθύνσεις ${P.length}: ${[(im && (im.currentSrc || im.src)) || '-', ...P.slice(0, 3)].join(' , ')}`].join('\n'); });
+    return [`Αξία car.gr ${VERSION} (τρέχει ${window.__axRun}) · ${new Date().toISOString()}`, `Ενημέρωση: ${newer ? 'έτοιμη η ' + newer : 'καμία σε αναμονή'}${c0.bad ? ' · χαλασμένη ' + c0.bad + ': ' + c0.err : ''}`,
+      `Browser: ${navigator.userAgent}`, `Παράθυρο: ${innerWidth}×${innerHeight}, ζουμ ×${devicePixelRatio}`, `Σελίδα: ${q.pathname.replace(/view\/(\d+).*/, 'view/$1')} [${[...new Set(q.searchParams.keys())].join(', ')}]`,
+      `Αγγελίες: ${on.length} · ${Object.entries(by).map(([k, n]) => k + ' ' + n).join(', ')}`, `Ρυθμίσεις: ${JSON.stringify({ ...S, pcFrom: undefined, pcTo: undefined, hide: Object.keys(S.hide).filter(k => S.hide[k]) })}`,
+      `Αποθηκευμένα: ιστορικό ${Object.keys(HIST).length}, σημειώσεις ${Object.keys(NOTES).length}, κρυμμένες ${Object.keys(BAN).length}`,
+      '', 'Πρώτες αγγελίες:', ...list5, '', 'Συμβάντα:', ...LOG, '', 'Δομή πρώτης κάρτας:', near5[0] ? shape(near5[0].li).slice(0, 3500) : '-'].join('\n')
+      .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]').replace(/(?:\+?30)?\b(?:69\d{8}|2\d{9})\b/g, '[τηλέφωνο]');
+  }
+  function showReport() {
+    document.getElementById('ax-rep')?.remove();
+    const d = document.createElement('div'); d.id = 'ax-rep';
+    d.innerHTML = '<div><b>Αναφορά προβλήματος</b><p class="ax-hint">Αντίγραψέ την και στείλ’ τη στον Claude. Δεν έχει λογαριασμό, σημειώσεις ή τοποθεσία.</p><textarea readonly aria-label="Αναφορά"></textarea><div class="ax-acts"><button class="ax-btn on" data-a="c">Αντιγραφή</button><button class="ax-btn" data-a="x">Κλείσιμο</button></div></div>';
+    const ta = d.querySelector('textarea'); ta.value = report(); document.body.appendChild(d);
+    d.querySelector('[data-a=x]').onclick = () => d.remove(); d.onclick = ev => { if (ev.target === d) d.remove(); }; d.onkeydown = ev => { if (ev.key === 'Escape') d.remove(); };
+    const b = d.querySelector('[data-a=c]'); b.onclick = async () => { ta.select(); try { await navigator.clipboard.writeText(ta.value); b.textContent = '✓ Αντιγράφηκε'; } catch { b.textContent = 'Πάτα Ctrl+C'; } }; b.focus();
   }
 
   // Καρουζέλ: δικό μας σε ΚΑΘΕ κάρτα, ώστε να μην εξαρτάται από τα κουμπιά του car.gr (που στις αγγελίες άλλων σελίδων δεν δουλεύουν).
@@ -939,15 +1126,28 @@
     });
   }
 
-  // Αν στο GitHub υπάρχει νεότερη έκδοση από αυτή που τρέχει, το λέει δίπλα στον αριθμό.
+  // Κατεβάζει τη νεότερη έκδοση (το πολύ κάθε 10 λεπτά) και την κρατάει για την επόμενη φόρτωση.
   let newer = null;
-  const showNewer = () => { const el = bar && bar.querySelector('.ax-ver'); if (el && newer) el.innerHTML = `έκδοση ${VERSION} <a href="${SRC}" target="_blank" title="Τρέχεις την ${VERSION}">υπάρχει νεότερη, η ${newer}</a>`; };
+  const showNewer = () => { const el = bar && bar.querySelector('.ax-ver'); if (el && newer) { el.textContent = `έκδοση ${VERSION} · η ${newer} είναι έτοιμη, ανανέωσε τη σελίδα`; } };
   async function checkVersion() {
+    const c = get(CODE) || {};
+    if (c.v && c.v !== c.bad && newerThan(c.v, VERSION)) { newer = c.v; showNewer(); }
+    if (Date.now() - (c.at || 0) < 6e5) return;
     try {
-      const v = ((await (await fetch(SRC, { cache: 'no-store', credentials: 'omit' })).text()).match(/@version\s+(\d+)\.(\d+)/) || []).slice(1).map(Number), my = VERSION.split('.').map(Number);
-      if (v.length === 2 && (v[0] > my[0] || v[0] === my[0] && v[1] > my[1])) { newer = v.join('.'); showNewer(); }
-    } catch {}
+      const text = await (await fetch(SRC, { cache: 'no-store', credentials: 'omit' })).text(), v = versionOf(text);
+      if (!v) return log('ενημέρωση', 'άκυρο αρχείο');
+      if (newerThan(v, VERSION) && v !== c.bad) { if (put(CODE, { v, code: text, at: Date.now(), bad: c.bad })) { newer = v; showNewer(); } else log('ενημέρωση', 'δεν χώρεσε'); }
+      else put(CODE, c.code && newerThan(c.v, v) ? { at: Date.now(), bad: c.bad, err: c.err } : { ...c, at: Date.now() }); // το GitHub γύρισε πίσω: το ακολουθούμε
+      log('ενημέρωση', 'στο GitHub η ' + v);
+    } catch (e) { log('ενημέρωση', 'δεν έγινε: ' + e); }
   }
+  setInterval(checkVersion, 18e5);
+
+  // Μνήμη σελίδων για 15 λεπτά, ώστε το F5 να μην τις ξανακατεβάζει όλες.
+  const PAGES = 'axia-pages', KEEP = 9e5;
+  const pageGet = async url => { try { const r = await (await caches.open(PAGES)).match(url); if (!r) return null; const at = +r.headers.get('x-at'); return Date.now() - at < KEEP ? { html: await r.text(), at } : null; } catch { return null; } };
+  const pagePut = async (url, html) => { try { await (await caches.open(PAGES)).put(url, new Response(html, { headers: { 'x-at': String(Date.now()), 'content-type': 'text/html; charset=utf-8' } })); } catch (e) { log('μνήμη', e); } };
+  const pagesClean = async all => { try { if (all) return await caches.delete(PAGES); const k = await caches.open(PAGES); for (const q of await k.keys()) { const r = await k.match(q); if (Date.now() - +r.headers.get('x-at') >= KEEP) await k.delete(q); } } catch {} };
 
   async function loadAll() {
     if (loading) return;
@@ -956,7 +1156,10 @@
     const base = new URL(location.href);
     base.searchParams.delete('from-saved-search');
     const cur = parseInt(base.searchParams.get('pg') || '1');
-    const pages = Math.ceil(total / 27);
+    // Πόσες σελίδες: ό,τι γράφει το car.gr. Δεν έχουν όλες 27 αγγελίες, γι' αυτό μετά την τελευταία συνεχίζουμε όσο έρχονται καινούργιες.
+    const links = [...document.querySelectorAll('a[href*="pg="]')].map(a => +(a.href.match(/[?&]pg=(\d+)/) || [])[1] || 0).filter(x => x < 200);
+    const sure = Math.max(Math.ceil(total / 27), ...links); let pages = Math.max(sure, cur === 1 && cars.size ? Math.min(Math.ceil(total / cars.size), 60) : 0), oldest = 0; const most = pages + 10;
+    await pagesClean();
     const T = 'Φέρνω τις αγγελίες από όλες τις σελίδες', got = () => Math.min(cars.size, total);
     let stop = '', t0 = Date.now(), did = 0;
     for (let pg = 1; pg <= pages && S.all && cars.size < total; pg++) {
@@ -964,21 +1167,29 @@
       const todo = pages - pg + 1 - (cur > pg ? 1 : 0);
       progress(T, got(), total, left(todo * (did ? (Date.now() - t0) / did / 1000 : 4)));
       base.searchParams.set('pg', pg);
-      let res = await fetch(base.href).catch(() => ({ ok: false, status: 0 }));
-      for (let t = 0; t < 3 && (res.status === 429 || res.status >= 500); t++) { // το car.gr ζήτησε παύση
-        progress(PAUSE, got(), total, RESUME, 'wait');
-        for (let w = 60; w > 0 && S.all; w -= 5) await sleep(5000);
+      const mem = await pageGet(base.href); let html = mem && mem.html;
+      if (mem) oldest = Math.min(oldest || mem.at, mem.at);
+      else {
+        const ask = () => fetch(base.href).catch(() => ({ ok: false, status: 0 }));
+        let res = await ask();
+        for (let t = 0; t < 3 && (res.status === 429 || res.status >= 500); t++) { // το car.gr ζήτησε παύση
+          log('σελίδα ' + pg, res.status);
+          progress(PAUSE, got(), total, RESUME, 'wait');
+          for (let w = 60; w > 0 && S.all; w -= 5) await sleep(5000);
+          if (!S.all) break;
+          res = await ask();
+        }
         if (!S.all) break;
-        res = await fetch(base.href).catch(() => ({ ok: false, status: 0 }));
+        if (!res.ok) { log('σελίδα ' + pg, res.status); if (pg <= sure) stop = 'Σταμάτησε, το car.gr δεν απαντά'; break; }
+        html = await res.text();
+        if (/cf-challenge|Just a moment/i.test(html)) { log('σελίδα ' + pg, 'έλεγχος ασφαλείας'); stop = 'Σταμάτησε, το car.gr ζητά έλεγχο ασφαλείας'; break; }
       }
-      if (!S.all) break;
-      if (!res.ok) { stop = 'Σταμάτησε, το car.gr δεν απαντά'; break; }
-      const html = await res.text();
-      if (/cf-challenge|Just a moment/i.test(html)) { stop = 'Σταμάτησε, το car.gr ζητά έλεγχο ασφαλείας'; break; }
       const doc = new DOMParser().parseFromString(html, 'text/html');
       Object.assign(DATES, nuxtDates(doc.getElementById('__NUXT_DATA__')?.textContent || '[]'));
       const found = cardsIn(doc);
       if (!found.length) break;
+      if (!mem) pagePut(base.href, html);
+      const had = cars.size;
       for (const { li } of found) {
         const node = document.importNode(li, true);
         const a = node.querySelector('a[href*="/classifieds/cars/view/"]');
@@ -992,13 +1203,16 @@
         cars.set(id, e); paint(e); fillDate(e);
         anchored(() => list.appendChild(node)); gallery(node);
       }
-      anchored(arrange); did++;
-      await sleep(DELAY);
+      anchored(arrange);
+      if (pg === pages && cars.size > had && cars.size < total && pages < most) pages++;
+      if (!mem) { did++; await sleep(DELAY); }
     }
     loading = false;
     if (!S.all) progress();
     else if (stop) { halted = true; progress(stop, got(), total, 'ανανέωσε τη σελίδα για να ξαναδοκιμάσει', 'stop'); return; }
-    else { progress('Έτοιμο', 1, 1, `${cars.size} αγγελίες σε μία λίστα`, 'done'); await sleep(2000); }
+    else { log('σελίδες', `${pages}, αγγελίες ${cars.size} από ${total}`);
+      const min = oldest ? Math.round((Date.now() - oldest) / 6e4) : 0;
+      progress('Έτοιμο', 1, 1, `${cars.size} από ${total} αγγελίες` + (oldest ? ` · από τη μνήμη, ${min < 1 ? 'πριν λίγο' : 'πριν ' + min + "'"}` : ''), 'done'); await sleep(2000); }
     driveCheck();
   }
 
@@ -1041,6 +1255,18 @@
     REC[e.c.id] = { ...e.c.rec, ...hit.d }; e.c.rec = REC[e.c.id]; if (hit.d.pc > 0) e.c.pc = hit.d.pc; return true;
   }
   let coolUntil = 0;
+  // Βάζει στη λίστα τα στοιχεία από τη σελίδα της αγγελίας (text = τα δεδομένα της).
+  function applyDetail(e, text) {
+    const old = e.c.rec, mod = e.c.mod || DATES[e.c.id]?.[0];
+    nuxtDates(text);
+    const v = REC[e.c.id];
+    if (!v || v === old || !('drive' in v)) { if (old) REC[e.c.id] = old; return false; }
+    const add = {}; DETAIL.forEach(k => { if (v[k] !== undefined && !(k === 'pc' && !(v[k] > 0))) add[k] = v[k]; });
+    if (!('drive' in add)) add.drive = '';
+    REC[e.c.id] = { ...(old || v), ...add }; e.c.rec = REC[e.c.id]; if (add.pc > 0) e.c.pc = add.pc; paint(e); anchored(arrange);
+    if (mod) { DC[e.c.id] = { m: mod, d: add }; dcSave(); }
+    return true;
+  }
   const near = li => { const r = li.getBoundingClientRect(); return r.height > 0 && r.bottom > -300 && r.top < innerHeight + 900; };
   async function driveCheck() {
     if (driveBusy || halted) return; driveBusy = true;
@@ -1053,7 +1279,7 @@
         let hits = 0;
         for (const e of cars.values()) if (e.c.rec && !('drive' in e.c.rec) && fromCache(e)) { paint(e); hits++; }
         if (hits) anchored(arrange);
-        const todo = [...cars.values()].filter(e => !e.out && e.c.rec && !('drive' in e.c.rec) && !e.driveTried && e.li.isConnected && near(e.li));
+        const todo = [...cars.values()].filter(e => !isBad(e) && e.c.rec && !('drive' in e.c.rec) && !e.driveTried && e.li.isConnected && near(e.li));
         const e = todo[0];
         if (!e) { if (done) { say('Έτοιμο', 1, 1, 'συμπληρώθηκαν τα στοιχεία', 'done'); shown = false; } break; }
         const total = done + todo.length, wait = coolUntil - Date.now();
@@ -1061,20 +1287,12 @@
         say(D, done, total, left(todo.length * 5));
         try {
           const res = await fetch('/' + e.c.id, { credentials: 'include' });
+          if (!res.ok) log('αγγελία ' + e.c.id, res.status);
           if (res.status === 429 || res.status >= 500) { coolUntil = Date.now() + 90000; continue; }
           e.driveTried = true; done++;
           const html = await res.text();
           if (/cf-challenge|Just a moment/i.test(html)) { coolUntil = Date.now() + 300000; continue; }
-          const old = e.c.rec;
-          nuxtDates(new DOMParser().parseFromString(html, 'text/html').getElementById('__NUXT_DATA__')?.textContent || '[]');
-          const v = REC[e.c.id];
-          if (v && v !== old) {
-            const add = {}; DETAIL.forEach(k => { if (v[k] !== undefined && !(k === 'pc' && !(v[k] > 0))) add[k] = v[k]; });
-            if (!('drive' in add)) add.drive = '';
-            REC[e.c.id] = { ...old, ...add }; e.c.rec = REC[e.c.id]; if (add.pc > 0) e.c.pc = add.pc; paint(e); anchored(arrange);
-            const mod = e.c.mod || DATES[e.c.id]?.[0];
-            if (mod) { DC[e.c.id] = { m: mod, d: add }; dcSave(); }
-          } else REC[e.c.id] = old;
+          applyDetail(e, new DOMParser().parseFromString(html, 'text/html').getElementById('__NUXT_DATA__')?.textContent || '[]');
         } catch { if (!e.driveTried) { e.driveTried = true; done++; } }
         await sleep(4000);
       }
@@ -1124,22 +1342,41 @@
   const frame = pane.querySelector('iframe');
   let selLi = null, showPane = () => {};
   // Το πάνελ δείχνει πάντα τη διάταξη «κινητού» του car.gr: φορτώνει σε πλάτος 640px και μεγεθύνεται να γεμίσει το πάνελ.
-  const FRAME_W = 760; // ως ~768px το car.gr δείχνει τη διάταξη κινητού
+  const FRAME_W = 760, narrow = () => innerWidth < 700; // ως ~768px το car.gr δείχνει τη διάταξη κινητού
   const PANE_MAX = Math.round(FRAME_W * 1.15) + 2;
   function fitFrame() {
     const head = pane.querySelector('.ax-ph'), w = pane.clientWidth, h = pane.clientHeight - (head ? head.offsetHeight : 0);
     if (!w || !h) return;
-    const k = Math.min(1.15, w / FRAME_W); // μεγέθυνση το πολύ 15%, για να μη φουσκώνουν τα γράμματα
-    Object.assign(frame.style, { flex: 'none', width: FRAME_W + 'px', height: (h / k) + 'px', transform: `scale(${k})`,
-      transformOrigin: '0 0', marginLeft: Math.max(0, (w - FRAME_W * k) / 2) + 'px' });
+    const fw = narrow() ? w : FRAME_W, k = Math.min(1.15, w / fw); // μεγέθυνση το πολύ 15%, για να μη φουσκώνουν τα γράμματα
+    Object.assign(frame.style, { flex: 'none', width: fw + 'px', height: (h / k) + 'px', transform: `scale(${k})`,
+      transformOrigin: '0 0', marginLeft: Math.max(0, (w - fw * k) / 2) + 'px' });
+  }
+  // Όσο είναι ανοιχτό το παράθυρο, η λίστα μετακινείται αριστερά πάνω από τα φίλτρα. Αν κάτι την κόβει, μένει στη θέση της.
+  function slide(px) {
+    if (!list) return;
+    const set = x => [list, bar].forEach(el => { if (!el) return; el.style.marginLeft = x ? -x + 'px' : ''; el.style.marginRight = x ? x + 'px' : ''; });
+    set(0); list.classList.toggle('ax-slid', px > 0); list.style.backgroundColor = '';
+    if (px <= 0) return;
+    let bg = ''; for (let q = list.parentElement; q && !bg; q = q.parentElement) { const c = getComputedStyle(q).backgroundColor; if (!/, 0\)|transparent/.test(c)) bg = c; }
+    set(Math.round(px)); list.style.backgroundColor = bg || '#eee';
+    const q = list.getBoundingClientRect(), y = Math.max(q.top + 20, 200), at = y < Math.min(q.bottom, innerHeight) && document.elementFromPoint(q.left + 12, y);
+    if (at && !list.contains(at) && !bar.contains(at) && !at.closest('#ax-pane,#ax-hist,#ax-note')) { log('μετακίνηση λίστας', 'κόβεται'); set(0); list.classList.remove('ax-slid'); list.style.backgroundColor = ''; }
   }
   function placePane() {
+    slide(0);
+    if (narrow()) { pane.style.left = pane.style.right = '8px'; pane.style.width = 'auto'; return; }
     const ref = list && list.getBoundingClientRect();
     const left = ref ? ref.right + 16 : innerWidth * 0.55;
-    const w = innerWidth - left - 16;
+    const w = document.documentElement.clientWidth - left - 16;
     // Δίπλα στη λίστα αν χωράει, αλλιώς πάνω της. Ποτέ πιο φαρδύ από την ίδια την αγγελία, για να μη μένει κενό στα πλάγια.
-    if (w >= 420) { pane.style.left = left + 'px'; pane.style.right = 'auto'; pane.style.width = Math.min(w, PANE_MAX) + 'px'; }
-    else { pane.style.left = pane.style.right = ''; pane.style.width = Math.min(PANE_MAX, Math.max(420, innerWidth * 0.45)) + 'px'; }
+    if (w >= 420) { pane.style.left = left + 'px'; pane.style.right = 'auto'; pane.style.width = Math.min(w, PANE_MAX) + 'px'; return; }
+    const pw = Math.min(PANE_MAX, Math.max(420, innerWidth * 0.45));
+    pane.style.left = pane.style.right = ''; pane.style.width = pw + 'px';
+    if (ref) slide(Math.min(ref.right + 16 - (document.documentElement.clientWidth - 16 - pw), ref.left - 16));
+  }
+  function paneChip() {
+    const e = cars.get(paneId), pc = pane.querySelector('#ax-pchip'); pc.innerHTML = ''; if (!e) return;
+    pc.append(chipEl(e.c, e.out), noteBtn(e.c.id, e.c.title, () => { paint(e); arrange(); paneChip(); }));
   }
   function openPane(li) {
     const a = li.querySelector('a[href*="/classifieds/cars/view/"]');
@@ -1147,9 +1384,7 @@
     selLi?.classList.remove('ax-sel'); selLi = li; li.classList.add('ax-sel');
     pane.querySelector('#ax-ptitle').textContent = (li.querySelector('img[alt]')?.alt || '').slice(0, 80);
     pane.querySelector('#ax-pnew').href = a.href;
-    const chip = li.querySelector('.ax-chip'), pc = pane.querySelector('#ax-pchip'); pc.innerHTML = '';
-    if (chip) { const cl = chip.cloneNode(true); cl._tip = chip._tip; pc.appendChild(cl); }
-    paneId = idOf(a);
+    paneId = idOf(a); paneChip();
     // Κρυφή μόνο όσο τακτοποιείται, και το πολύ 1,5 δευτ. αφού υπάρχει περιεχόμενο: δεν μένει ποτέ λευκό το παράθυρο.
     const want = a.href.split('?')[0].split('/view/')[1].split('-')[0], t0 = Date.now(), msg = pane.querySelector('#ax-pmsg');
     let shown = false, seen = 0, setup = false;
@@ -1171,10 +1406,10 @@
       }
       if (shown) clearInterval(window.__axPoll);
     }, 60);
-    histEl?.classList.remove('open'); placePane(); pane.classList.add('open'); fitFrame();
+    histEl?.classList.remove('open'); pane.classList.add('open'); placePane(); fitFrame();
     li.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
-  function closePane() { clearInterval(window.__axPoll); pane.classList.remove('open'); frame.src = 'about:blank'; selLi?.classList.remove('ax-sel'); selLi = null; }
+  function closePane() { clearInterval(window.__axPoll); slide(0); pane.classList.remove('open'); frame.src = 'about:blank'; selLi?.classList.remove('ax-sel'); selLi = null; }
   pane.querySelector('#ax-pclose').onclick = closePane;
   let paneId = null;
   // «Αντιγραφή για Claude» από το πάνελ: στοιχεία από τη λίστα + περιγραφή από την ανοιχτή αγγελία.
@@ -1189,7 +1424,7 @@
     const out = [`${c.title} — ${location.origin}/${c.id}`,
       `Τιμή ${c.price?.toLocaleString('el-GR')} € · ${c.year} · ${isNaN(c.km) ? '?' : c.km.toLocaleString('el-GR') + ' km'} · ${c.cc || '?'} cc · ${c.hp || '?'} hp · ${c.auto ? 'Αυτόματο' : 'Χειροκίνητο'} · ${c.fuel}`,
       [c.area, seller, c.created ? `στην αγορά ${days(c.created)} ημέρες` : ''].filter(Boolean).join(' · '),
-      worth(c, e.out),
+      worth(c, e.out), NOTES[c.id] ? 'Σημείωσή μου: ' + noteText(NOTES[c.id]) : '',
       desc ? 'Περιγραφή: ' + desc.replace(/\s+/g, ' ').slice(0, 1200) : ''].filter(Boolean).join('\n');
     const b = pane.querySelector('#ax-pcopy');
     try { await navigator.clipboard.writeText(out); b.textContent = '✓ Αντιγράφηκε'; } catch { b.textContent = '✕ Δεν αντιγράφηκε'; }
@@ -1202,6 +1437,9 @@
       d.head.appendChild(st);
       d.addEventListener('keydown', onKey);
       if (d.location.href.includes('/view/') && d.body.innerText.trim()) paneSetup(d, showPane);
+      // Η αγγελία είναι ήδη ανοιχτή: παίρνουμε από εκεί τους κατόχους, το σέρβις κ.λπ. χωρίς άλλη λήψη, και το σήμα γίνεται οριστικό.
+      const e = cars.get((d.location.pathname.match(/view\/(\d+)/) || [])[1]);
+      if (e && e.c.id === paneId && pending(e.c) && applyDetail(e, d.getElementById('__NUXT_DATA__')?.textContent || '[]')) { e.driveTried = true; paneChip(); }
     } catch {}
   });
   document.addEventListener('click', ev => {
@@ -1231,35 +1469,49 @@
   histEl.id = 'ax-hist';
   document.body.appendChild(histEl);
   let histSort = 'd', histOnlyOk = true;
+  // Κάθε γραμμή υπολογίζεται τώρα, με τον τωρινό τύπο. Όσες είδες πριν την 10.0 δεν έχουν τα στοιχεία: μένουν γκρι ως «παλιές».
+  function histRows() {
+    lite = true;
+    try {
+      return Object.entries(HIST).map(([id, h]) => {
+        const c = histCar(id, h); if (!c || !(h.p > 0)) return { ...h, id, old: true };
+        const v = value(c), auto = !h.o || h.o === 'suspicious' || h.o === 'fleet';
+        return { ...h, id, v: isNaN(c.value) ? null : Math.round(c.value), d: isNaN(c.diff) ? null : Math.round(c.diff), o: auto ? v || '' : h.o, tmp: !isNaN(c.diff) && pending(c) };
+      });
+    } finally { lite = false; }
+  }
   function toggleHist() {
     if (histEl.classList.contains('open')) { histEl.classList.remove('open'); return; }
     closePane(); placeEl(histEl); drawHist(); histEl.classList.add('open');
   }
   function drawHist() {
-    const rows = Object.entries(HIST).map(([id, h]) => ({ id, ...h }))
-      .filter(h => !histOnlyOk || !h.o)
-      .sort((a, b) => histSort === 'd' ? (a.d ?? 1e9) - (b.d ?? 1e9) : histSort === 'last' ? (b.last || '').localeCompare(a.last || '') : (a.p || 0) - (b.p || 0));
-    const all = Object.keys(HIST).length;
-    const chip = h => h.o ? `✕ ${RULES[h.o] || h.o}` : h.d == null ? '–' : h.d <= -300 ? `<span class="ax-chip ax-good" style="margin:0">−${eur(-h.d)}</span>` : h.d <= S.okBand ? '<span class="ax-chip ax-ok" style="margin:0">Σωστή</span>' : `<span class="ax-chip ax-bad" style="margin:0">+${eur(h.d)}</span>`;
+    const data = histRows(), rows = data.filter(h => !histOnlyOk || !h.o || h.o === 'suspicious' || NOTES[h.id])
+      .sort((a, b) => histSort === 'd' ? (a.old - b.old || 0) || (a.d ?? 1e9) - (b.d ?? 1e9) : histSort === 'last' ? (b.last || '').localeCompare(a.last || '') : (a.p || 0) - (b.p || 0));
+    const all = data.length, MAX = 500;
+    const chip = h => { if (h.o && h.o !== 'suspicious') return `✕ ${RULES[h.o] || esc(h.o)}`; if (h.d == null) return '–';
+      if (h.old) return `<span class="ax-chip ax-bad" style="margin:0" title="Υπολογίστηκε με παλιότερη έκδοση. Ανανεώνεται μόλις ξαναδείς την αγγελία.">παλιά</span>`;
+      const [cls, txt] = badge({ diff: h.d }, h.o); return `<span class="ax-chip ${cls}" style="margin:0">${txt}${h.tmp ? '<small> · προσωρινή</small>' : ''}</span>`; };
     histEl.innerHTML = `<div class="ax-ph"><b>📒 Ιστορικό · ${all} αγγελίες που έχεις δει</b>
       <label class="ax-sw"><input type="checkbox" id="ax-hok" ${histOnlyOk ? 'checked' : ''}><i></i>Μόνο κατάλληλες</label>
-      <button class="ax-btn" id="ax-hcsv">CSV</button><button class="ax-btn" id="ax-hx">✕</button></div>
+      <button class="ax-btn" id="ax-hcsv">CSV</button><button class="ax-btn" id="ax-hx" aria-label="Κλείσιμο">✕</button></div>
       <div class="ax-body"><table><tr><th>Αγγελία</th><th>Έτος</th><th>Χλμ</th><th data-s="p">Τιμή</th><th>Αξία</th><th data-s="d">Διαφορά ▾</th><th data-s="last">Την είδα</th><th>Στην αγορά</th></tr>
-      ${rows.map(h => `<tr class="${h.o ? 'out' : ''}"><td><a href="https://www.car.gr/${h.id}" target="_blank">${(h.t || h.id).slice(0, 42)}</a>${h.prev && h.prev > h.p ? ` <span class="ax-drop-p">↓ ${eur(h.prev - h.p)}</span>` : ''}</td>
-        <td>${h.y || ''}</td><td>${h.km ? h.km.toLocaleString('el-GR') : ''}</td><td><b>${h.p ? h.p.toLocaleString('el-GR') + ' €' : ''}</b></td>
-        <td>${h.v ? eur(h.v) : ''}</td><td>${chip(h)}</td><td>${h.last || ''}</td><td>${h.cr ? days(h.cr) + ' ημ.' : ''}</td></tr>`).join('')}</table></div>`;
+      ${rows.slice(0, MAX).map(h => `<tr class="${h.o && h.o !== 'suspicious' || h.old ? 'out' : ''}"><td><a href="https://www.car.gr/${esc(h.id)}" target="_blank">${esc((h.t || h.id).slice(0, 42))}</a>${h.prev && h.prev > h.p ? ` <span class="ax-drop-p">↓ ${eur(h.prev - h.p)}</span>` : ''}${NOTES[h.id] ? `<div class="ax-hn">${esc(noteText(NOTES[h.id]))}</div>` : ''}</td>
+        <td>${esc(h.y || '')}</td><td>${h.km ? h.km.toLocaleString('el-GR') : ''}</td><td><b>${h.p ? h.p.toLocaleString('el-GR') + ' €' : ''}</b></td>
+        <td>${h.v ? eur(h.v) : ''}</td><td>${chip(h)}</td><td>${esc(h.last || '')}</td><td>${h.cr ? days(h.cr) + ' ημ.' : ''}</td></tr>`).join('')}</table>${rows.length > MAX ? `<p class="ax-hint" style="padding:0 14px">Δείχνω τις ${MAX} πρώτες από ${rows.length}. Όλες είναι στο CSV.</p>` : ''}</div>`;
     histEl.querySelector('#ax-hx').onclick = () => histEl.classList.remove('open');
     histEl.querySelector('#ax-hok').onchange = ev => { histOnlyOk = ev.target.checked; drawHist(); };
     histEl.querySelectorAll('th[data-s]').forEach(th => th.onclick = () => { histSort = th.dataset.s; drawHist(); });
     histEl.querySelector('#ax-hcsv').onclick = () => {
-      const csv = ['id;αγγελία;έτος;χλμ;τιμή;αξία;διαφορά;εκτός;πρώτη φορά;τελευταία;προηγ. τιμή']
-        .concat(Object.entries(HIST).map(([id, h]) => [id, h.t, h.y, h.km, h.p, h.v, h.d, h.o ? RULES[h.o] : '', h.first, h.last, h.prev || ''].join(';'))).join('\n');
+      const csv = ['id;αγγελία;έτος;χλμ;τιμή;αξία;διαφορά;εκτός;πρώτη φορά;τελευταία;προηγ. τιμή;σημείωση']
+        .concat(histRows().map(h => [h.id, h.t, h.y, h.km, h.p, h.v, h.d, h.o ? RULES[h.o] : '', h.first, h.last, h.prev || '', noteText(NOTES[h.id])].map(x => String(x ?? '').replace(/[;\n\r]/g, ' ').replace(/^[=+@]/, "'$&")).join(';'))).join('\n');
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['' + csv], { type: 'text/csv' })); a.download = 'cargr_istoriko.csv'; a.click();
     };
   }
   function placeEl(el) {
     const ref = list && list.getBoundingClientRect();
     const left = ref ? ref.right + 16 : innerWidth * 0.5;
+    if (narrow()) { el.style.left = el.style.right = '8px'; el.style.width = 'auto'; return; }
+    el.style.right = '';
     if (innerWidth - left - 16 >= 520) { el.style.left = left + 'px'; el.style.width = ''; }
     else { el.style.left = ''; el.style.width = Math.max(520, innerWidth * 0.5) + 'px'; }
   }
@@ -1309,10 +1561,9 @@
     e.out = r || v;
     record(e);
     const box = document.createElement('div'); box.id = 'ax-vbox'; box.dataset.id = id;
-    const s = document.createElement('span'), [cls, txt] = badge(c, e.out), d = Math.round(c.diff / 100) * 100;
-    s.className = 'ax-chip ' + cls; s.textContent = txt + (e.out && d ? ` · ${d > 0 ? '+' : '−'}${eur(Math.abs(d))}` : '');
+    const s = chipEl(c, e.out), d = diff100(c);
+    if (isBad(e) && d) s.append(` · ${d > 0 ? '+' : '−'}${eur(Math.abs(d))}`);
     s.style.marginLeft = '0';
-    if (c.tip) s._tip = tipHtml(c.tip);
     box.appendChild(s);
     const h = HIST[id];
     if (h && h.prev && h.prev > c.price) { const b = document.createElement('span'); b.className = 'ax-drop-p'; b.textContent = '↓ ' + eur(h.prev - c.price); box.appendChild(b); }
@@ -1320,13 +1571,14 @@
     const setX = () => x.textContent = BAN[id] ? '↺ Επαναφορά' : '✕ Δεν με ενδιαφέρει';
     setX(); x.onclick = () => { if (BAN[id]) delete BAN[id]; else BAN[id] = 1; saveBan(); setX(); };
     box.appendChild(x);
+    const putNote = () => { box.querySelector('.ax-noted,.ax-addn')?.remove(); x.after(noteBtn(id, c.title, putNote)); }; putNote();
     const cp = document.createElement('button'); cp.className = 'ax-x ax-copy'; cp.textContent = '📋 Για Claude';
     cp.title = 'Αντιγράφει τα στοιχεία της αγγελίας και την αξία, για να τα επικολλήσεις στη συζήτηση';
     cp.onclick = async () => {
       const seller = /Έμπορος/.test(t) ? 'Έμπορος' : 'Ιδιώτης';
       const out = [`${c.title}${c.sub ? ' · ' + c.sub : ''} — ${location.origin}/${id}`, `Τιμή ${c.price?.toLocaleString('el-GR')} € · ${field('Χρονολογία')} · ${field('Χιλιόμετρα')} · ${field('Κυβικά')} · ${field('Ιπποδύναμη')} · ${gear} · ${fuel}`,
         `${loc} · ${seller}` + (c.created ? ` · στην αγορά ${days(c.created)} ημέρες` : ''),
-        worth(c, e.out),
+        worth(c, e.out), NOTES[id] ? 'Σημείωσή μου: ' + noteText(NOTES[id]) : '',
         desc ? 'Περιγραφή: ' + desc.replace(/\s+/g, ' ').slice(0, 1200) : ''].filter(Boolean).join('\n');
       await navigator.clipboard.writeText(out); cp.textContent = '✓ Αντιγράφηκε'; setTimeout(() => cp.textContent = '📋 Για Claude', 2000);
     };
@@ -1336,15 +1588,34 @@
 
   // ένα tooltip για όλη τη σελίδα, ώστε να μην κόβεται από την κάρτα
   const tip = document.createElement('div'); tip.className = 'ax-tip'; document.body.appendChild(tip);
-  document.addEventListener('mouseover', ev => {
-    const ch = ev.target.closest && ev.target.closest('.ax-chip');
-    if (!ch || !ch._tip) { tip.style.display = 'none'; return; }
-    tip.innerHTML = ch._tip; tip.style.display = 'block';
+  let pinned = null; // με κλικ η ανάλυση μένει ανοιχτή μέχρι να πατήσεις αλλού
+  function showTip(ch) {
+    tip.innerHTML = ch._tip; tip.style.display = 'block'; tip.scrollTop = 0;
     const r = ch.getBoundingClientRect();
     const h = tip.offsetHeight, below = r.bottom + 8;
     tip.style.left = Math.max(8, Math.min(r.left, innerWidth - tip.offsetWidth - 8)) + 'px';
     tip.style.top = Math.max(8, below + h <= innerHeight - 8 ? below : r.top - h - 8 >= 8 ? r.top - h - 8 : innerHeight - h - 8) + 'px';
+  }
+  const unpin = () => { pinned = null; tip.classList.remove('pin'); tip.style.display = 'none'; };
+  const pin = ch => { if (pinned === ch) return unpin(); pinned = ch; tip.classList.add('pin'); showTip(ch); };
+  document.addEventListener('mouseover', ev => {
+    if (pinned) return;
+    const ch = ev.target.closest && ev.target.closest('.ax-chip');
+    if (!ch || !ch._tip) { tip.style.display = 'none'; return; }
+    showTip(ch);
   });
+  addEventListener('click', ev => { // στο window, πριν από το άνοιγμα της αγγελίας
+    const ch = ev.target.closest && ev.target.closest('.ax-chip');
+    if (ch && ch._tip) { ev.preventDefault(); ev.stopPropagation(); pin(ch); return; }
+    if (pinned && !ev.target.closest('.ax-tip')) unpin();
+    if (!noteEl.hidden && !ev.target.closest('#ax-note,.ax-noted,.ax-addn')) closeNote();
+  }, true);
+  addEventListener('keydown', ev => {
+    const ch = ev.target.closest && ev.target.closest('.ax-chip');
+    if (ch && ch._tip && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); ev.stopPropagation(); pin(ch); }
+    else if (ev.key === 'Escape' && pinned) { ev.stopPropagation(); unpin(); }
+  }, true);
+  addEventListener('scroll', ev => { if (pinned && ev.target === document) unpin(); }, { passive: true, capture: true });
   // Το car.gr αλλάζει σελίδα χωρίς πραγματικό φόρτωμα: κάθε φορά ελέγχουμε πού βρισκόμαστε.
   const tick = () => {
     if (!onCars()) { if (pane.classList.contains('open')) closePane(); return; }

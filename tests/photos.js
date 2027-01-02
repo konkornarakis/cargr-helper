@@ -1,0 +1,29 @@
+// Κάρτες όπως στο πραγματικό car.gr: μόνο κείμενο στο πλαίσιο ο μετρητής· «κενό» αυτοκινητάκι με 404 για ό,τι δεν υπάρχει
+const { js, ok, main } = require('./lib');
+const { flat } = require('./lib');
+const H='https://static.car.gr/';
+// id: πραγματικά ονόματα φωτογραφιών
+const F={5001:[0,1,2,3,5].map(k=>`5001_${k}`),5002:['a1f','b2e','c3d','d4c'].map(h=>`5002_${h}9`),5003:['x7k','y8m','z9p'].map(h=>`5003_${h}1`),5004:[0,1,2].map(k=>`5004_${k}`),5005:['q1w','e2r','t3y','u4i','o5p'].map(h=>`5005_${h}7`),5006:['only1']. map(h=>`5006_${h}`),58434550:Array.from({length:10},(_,k)=>`58434550-h${k}k`),5008:[0,1,3,4,7].map(k=>`5008_${k}`),5009:[0,1,2,3].map(k=>`5009_w${k}v`)};
+const SZ=id=>id==='58434550'?['-320x240','-640x480','-1024x768','-1600x1200']:['_s','_z','_b'],MID=id=>id==='58434550'?'-640x480':'_z';
+const inList={5003:1}, inAd={58434550:'flat',5009:'html',5001:'obj',5002:'obj',5005:'html',5006:'obj'}; // 5004: η αγγελία απαντά 429
+const cover=id=>`${H}${F[id][0]}${MID(id)}.jpg`;
+const card=id=>`<li style="display:flex;gap:12px;margin:12px;list-style:none"><a href="/classifieds/cars/view/${id}-x" style="display:block"><div class="ph"><div class="inner"><img src="${cover(id)}"><button class="absolute rounded-r-lg" style="left:0;top:75px">&lt;</button><button class="absolute rounded-l-lg" style="right:0;top:75px">&gt;</button></div><div class="wrap"><div><img class="cam" width=1 height=1 src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" hidden></div>${id==='5009'?'':`<span>1 / ${F[id].length}</span>`}</div></div></a><div><h3>Toyota Yaris 2016</h3><span>7.000 €</span><p>90.000 Km</p></div></li>`.replace(/>&[lg]t;</g,'><svg width=10 height=10></svg><');
+const base=id=>({id:+id,fueltype:'Βενζίνη',mileage:90000,engineSize:1329,registration:'6 / 2016',rawPrice:7000,keyFeatures:[{key:'engine_power',value:99},{key:'gearbox_type',value:'Χειροκίνητο'}],titleParts:{make:'Toyota',model:'Yaris',variant:''},seller:{type:'Dealer'},leasing:{onlyLeasing:false},crashed:false,foreignNumberPlate:false,dealersOnly:false,isNew:false,offertype:'sale',address:'X 10444',modified:'m',created:'2026-12-01 10:00:00',...(inList[id]?{photos:F[id].map(f=>({small:H+f+'_s.jpg',medium:H+f+'_z.jpg'}))}:{thumb:cover(id)})});
+const ids=Object.keys(F);
+const listHtml=`<!doctype html><style>.ph,.inner{position:relative;width:256px;height:190px}.wrap{position:absolute;left:8px;bottom:8px}.ph .inner img{width:256px;height:190px}.absolute{position:absolute;width:36px;height:48px}</style><main style="width:800px"><ul>${ids.map(card).join('')}</ul></main><script type="application/json" id="__NUXT_DATA__">${flat(ids.map(base))}</script>`;
+const ad=id=>{const imgs=F[id].flatMap(f=>SZ(id).map(x=>H+f+x+'.jpg'));const o={id:+id,specifications:[{name:'mileage',value:9}],titleParts:{make:'Toyota',model:'Yaris'},price:{extra:{}},...(inAd[id]==='obj'?{media:{items:F[id].map(f=>({t:'photo',src:{s:H+f+'_s.jpg',z:H+f+'_z.jpg',b:H+f+'_b.jpg'}}))}}:{}),...(inAd[id]==='flat'?{images:imgs}:{}),similar:[1,2,3,4,5,6,7,8].map(k=>({img:H+'999'+k+'_0_z.jpg'}))};return `<body><span>1 / ${F[id].length}</span>${imgs.map(u=>`<img src="${u}">`).join('')}<script type="application/json" id="__NUXT_DATA__">${flat([o])}</script>`};
+main(async b=>{const p=await b.newPage({viewport:{width:1200,height:2050}});p.setDefaultTimeout(4000);p.on('pageerror',e=>console.log('ERR',e.message));
+ await p.route('**/*',r=>{const u=new URL(r.request().url());if(u.host==='static.car.gr'){const f=u.pathname.slice(1).replace(/(_[szb]|-\d+x\d+)\.jpg/,'');const id=f.split(/[-_]/)[0],k=(F[id]||[]).indexOf(f);
+   if(k<0)return r.fulfill({status:404,contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="240" height="96"><rect width="240" height="96" fill="navy"/></svg>'});
+   return r.fulfill({contentType:'image/svg+xml',body:`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="190"><rect width="256" height="190" fill="hsl(${k*70+id*20},60%,70%)"/><text x="40" y="100" font-size="30">${f}</text></svg>`});}
+  if(u.host!=='www.car.gr')return r.abort();const m=u.pathname.match(/^\/(\d+)$/);if(m)return ['5004','5008'].includes(m[1])?r.fulfill({status:429,body:''}):r.fulfill({contentType:'text/html; charset=utf-8',body:ad(m[1])});
+  r.fulfill({contentType:'text/html; charset=utf-8',body:listHtml})});
+ await p.goto('https://www.car.gr/classifieds/cars/');await p.evaluate(()=>localStorage.setItem('axia-v3','{"sort":false,"mig":88}'));await p.addScriptTag({content:js});await p.waitForTimeout(1800);
+ // τι ΦΑΙΝΕΤΑΙ στο κέντρο της φωτογραφίας
+ const look=id=>p.evaluate(id=>{const l=document.querySelector(`li:has(a[href*="view/${id}-"])`);const g=l.querySelector('.ax-gal'),top=g&&g.querySelector('img'),base=l.querySelector('.inner img');const v=top&&!top.hidden?top:base;const c=getComputedStyle(v);return (c.visibility==='visible'&&c.display!=='none'&&v.naturalWidth>1?v.src.split('/').pop().replace('.jpg',''):'*** ΚΕΝΟ ***')+' ['+(g?.querySelector('.ax-gc').hidden?'-':g?.querySelector('.ax-gc').textContent)+']'},id);
+ 
+ for(const id of ids){const c=p.locator(`li:has(a[href*="view/${id}-"])`);const o=[await look(id)];await c.hover({position:{x:150,y:60}});const N=F[id].length;
+  for(let k=0;k<N;k++){if(!await c.locator('.ax-gn').isVisible())break;await c.locator('.ax-gn').click();await p.waitForTimeout(260);o.push(await look(id));}
+  if(await c.locator('.ax-gp').isVisible()){await c.locator('.ax-gp').click();await p.waitForTimeout(260);o.push('πίσω: '+await look(id));}
+  const names=new Set(o.slice(0,N).map(x=>x.split(' ')[0].replace(/_\w$|-\d+x\d+$/,'')));const good=!o.join().includes('ΚΕΝΟ')&&names.size===N&&o.slice(1).every(x=>x.endsWith(`/ ${N}]`));ok('φωτογραφίες '+id,good,o.join(' → '));}
+ ok('το βελάκι δεν ανοίγει την αγγελία',!(await p.$eval('#ax-pane',x=>x.classList.contains('open'))));});

@@ -1,0 +1,19 @@
+// Παράθυρο αγγελίας: ποτέ λευκό, σωστό πλάτος, η λίστα δεν σκεπάζεται, παίρνει τα στοιχεία από την ανοιχτή αγγελία
+const { open, ok, main, car, adPage, html, js, LIST } = require('./lib');
+const cars = [1, 2, 3, 4].map(i => car(i, { price: 5000 + i * 900 }));
+// Το Tampermonkey τρέχει το script και μέσα στο παράθυρο
+const inside = async (c, late = 0) => c.addInitScript(({ js, late }) => { if (window.top === window) return; document.addEventListener('DOMContentLoaded', () => late ? setTimeout(() => new Function(js)(), late) : new Function(js)()); }, { js, late });
+const click = (p, i = 0) => p.evaluate(i => document.querySelectorAll('main li h3')[i].click(), i);
+const see = p => p.evaluate(() => { const f = document.querySelector('#ax-pframe'), m = document.querySelector('#ax-pmsg'); let t = ''; try { t = f.contentDocument.body.innerText.trim(); } catch {} return { on: getComputedStyle(f).visibility === 'visible' && !!t, msg: m.hidden ? '' : m.textContent }; });
+main(async b => { const W = { width: 2320, height: 1000 };
+  await Promise.all([
+    ...[0, 1, 2].map(w => (async () => { const c = await b.newContext({ viewport: W }); await inside(c); let blank = 0; for (let k = 0; k < 8; k++) { const p = await open(c, cars, { handler: async (u, r) => { if (!/view\//.test(u.pathname)) return; await new Promise(z => setTimeout(z, (k * 3 + w) * 7)); r.fulfill(html(adPage(cars[0]))); return true; } }); await click(p); await p.waitForTimeout(1300); if (!(await see(p)).on) blank++; await p.close(); } ok('καμία λευκή αγγελία', !blank, blank); })()),
+    (async () => { const c = await b.newContext({ viewport: W }); const p = await open(c, cars, { handler: (u, r) => { if (!/view\//.test(u.pathname)) return; r.abort(); return true; } }); await click(p); await p.waitForTimeout(200); ok('γράφει ότι φορτώνει', /Φορτώνω/.test((await see(p)).msg)); await p.waitForTimeout(12600); ok('αν δεν ανοίξει, δίνει σύνδεσμο', /νέα καρτέλα/.test((await see(p)).msg), await see(p)); })(),
+    ...[1500, 1920, 2320, 2700].map(w => (async () => { const c = await b.newContext({ viewport: { width: w, height: 900 } }); const p = await open(c, cars); const at = () => p.evaluate(() => { const r = x => document.querySelector(x).getBoundingClientRect(), l = r('main ul'), q = r('#ax-pane'), f = r('#ax-pframe'), b = r('#ax-bar'); return { left: l.left, w: l.width, bar: b.left, over: Math.round(l.right - q.left), gap: Math.round(f.left - q.left), out: q.right > innerWidth, sx: scrollX, wide: document.documentElement.scrollWidth - innerWidth }; });
+      const a = await at(); await click(p); await p.waitForTimeout(300); const o = await at(); const most = { 1500: 640, 1920: 140, 2320: 0, 2700: 0 }[w];
+      ok(`${w}px: η λίστα φαίνεται`, o.over <= most, o); ok(`${w}px: χωρίς κενά στα πλάγια`, o.gap <= 3 && !o.out && o.wide <= 0, o); ok(`${w}px: ίδιο πλάτος λίστας, μπάρα μαζί`, Math.abs(o.w - a.w) < 1 && Math.abs(o.bar - o.left) < 1, [a, o]);
+      if (w === 2320) await p.screenshot({ path: (process.env.SHOT || '/tmp') + '/pane.png' });
+      await p.keyboard.press('Escape'); await p.waitForTimeout(100); const z = await at(); ok(`${w}px: με το κλείσιμο γυρίζει`, Math.abs(z.left - a.left) < 1, [a.left, z.left]); })()),
+    (async () => { const c = await b.newContext({ viewport: W }); const ask = []; const p = await open(c, cars, { handler: (u, r) => { if (/^\/\d+$/.test(u.pathname)) { ask.push(u.pathname); r.fulfill({ status: 429, body: '' }); return true; } } });
+      const chip = () => p.textContent('#ax-pchip .ax-chip'); ok('πριν: προσωρινή', /προσωρινή/.test(await p.textContent('main li .ax-chip'))); await click(p); await p.waitForTimeout(900); ok('η ανοιχτή αγγελία συμπληρώνει τα στοιχεία', !/προσωρινή/.test(await chip()), await chip()); const t = await p.evaluate(() => document.querySelector('#ax-pchip .ax-chip')._tip.replace(/<[^>]+>/g, ' ')); ok('με κάτοχο και σέρβις', /1 κάτοχος|σε εγγύηση/.test(t), t.slice(0, 300)); })()]);
+});
